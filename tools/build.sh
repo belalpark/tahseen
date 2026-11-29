@@ -25,6 +25,8 @@ CHROME="${CHROME:-$(command -v google-chrome || command -v chromium || command -
 OPTS=(--headless=new --disable-gpu --no-sandbox --hide-scrollbars --force-device-scale-factor=2 --window-size=512,512 --virtual-time-budget=4000 --allow-file-access-from-files)
 "$CHROME" "${OPTS[@]}" --screenshot="$TMP/icon.png" "file://$ROOT/tools/logo.html" 2>/dev/null
 "$CHROME" "${OPTS[@]}" --default-background-color=00000000 --screenshot="$TMP/mark.png" "file://$ROOT/tools/logo.html#mark" 2>/dev/null
+"$CHROME" "${OPTS[@]}" --screenshot="$TMP/maskable.png" "file://$ROOT/tools/logo.html#maskable" 2>/dev/null
+"$CHROME" "${OPTS[@]}" --default-background-color=00000000 --screenshot="$TMP/badge.png" "file://$ROOT/tools/logo.html#badge" 2>/dev/null
 python3 - "$TMP" "$ROOT/icons" <<'PY'
 import sys
 from PIL import Image
@@ -36,6 +38,13 @@ for s, n in [(512,'icon-512.png'),(192,'icon-192.png'),(180,'apple-touch-icon.pn
 mk = Image.open(t + '/mark.png').convert('RGBA')
 assert mk.getpixel((5, 5))[3] == 0, 'mark background not transparent'
 mk.resize((320, 320), Image.LANCZOS).save(f'{o}/logo-mark.png')
+Image.open(t + '/maskable.png').convert('RGB').resize((512, 512), Image.LANCZOS).save(f'{o}/icon-maskable-512.png')
+# notification badge: Android shows only the alpha channel, so make it white on transparent
+bd = Image.open(t + '/badge.png').convert('RGBA').resize((96, 96), Image.LANCZOS)
+assert bd.getpixel((1, 1))[3] == 0, 'badge background not transparent'
+alpha = bd.getchannel('A').point(lambda v: min(255, int(v * 1.6)))
+white = Image.new('RGBA', bd.size, (255, 255, 255, 0)); white.putalpha(alpha)
+white.save(f'{o}/badge-96.png')
 PY
 rm -rf "$TMP"
 echo "assets built"

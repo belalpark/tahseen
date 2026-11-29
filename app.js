@@ -14,6 +14,8 @@
     { id: 'Husary_128kbps', name: 'محمود خليل الحصري' },
     { id: 'Minshawy_Murattal_128kbps', name: 'محمد صديق المنشاوي' }
   ];
+  const VERSION = '1.4';
+  const SITE = 'https://belalpark.github.io/tahseen/';
   const AUDIO_BASE = 'https://everyayah.com/data/';
   const MIN_SESSION_MS = 4 * 60 * 1000;      // a reading shorter than this is not counted
   const REMIND_MS = 6 * 60 * 60 * 1000;      // remind when this long has passed since the last counted reading
@@ -48,9 +50,11 @@
     }
   } catch (e) { /* storage unavailable */ }
   if (!RECITERS.some(r => r.id === S.prefs.reciter)) S.prefs.reciter = RECITERS[0].id;
+  const hadOldSetup = !!S.pushSetup; delete S.pushSetup;   // key pair of the old setup page: no longer used anywhere
   let saveT;
   const writeNow = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
   const save = now => { clearTimeout(saveT); if (now) writeNow(); else saveT = setTimeout(writeNow, 400); };
+  if (hadOldSetup) writeNow();
 
   let DATA = null;
   let pageIdx = -1, enterDir = '', turning = false;
@@ -142,13 +146,37 @@
       const k = dayKey(), h = S.history[k] || { count: 0, ms: 0 };
       h.count++; h.ms += ms; S.history[k] = h;
       S.total = (S.total || 0) + 1; S.lastRead = Date.now();
-      const keep = Object.keys(S.history).sort().slice(-60);           // keep about two months
+      const keep = Object.keys(S.history).sort().slice(-400);          // keep about a year
       S.history = Object.fromEntries(keep.map(x => [x, S.history[x]]));
     }
     S.lastResult = { ok, ms, at: Date.now() };
     S.session = null;
-    stopAudio(); save(true); syncSWState();
+    stopAudio(); save(true); syncSWState(); clearBadge();
     location.hash = '#/done';
+  }
+  // «إتمام الرقية»: a session under 4 minutes is not counted — ask before throwing it away
+  function tryFinish() {
+    const s = S.session;
+    if (!s || s.activeMs >= MIN_SESSION_MS) return finish();
+    openModal(`<div class="sheet-grip"></div><h2>لم تكتمل 4 دقائق</h2>
+      <p class="note" style="font-size:17px">مدة الجلسة <b dir="ltr">${fmtDur(s.activeMs)}</b>، ولا تُحتسب القراءة إلا إذا تجاوزت 4 دقائق. بقي <b dir="ltr">${fmtDur(MIN_SESSION_MS - s.activeMs)}</b>.</p>
+      <div class="modal-actions"><button class="btn ghost" id="mEnd">إنهاء دون احتساب</button><button class="btn gold" data-close>أكمل القراءة</button></div>`);
+    $('#mEnd').addEventListener('click', () => { closeModal(); finish(); });
+  }
+  const clearBadge = () => { try { if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {}); } catch (e) { /* unsupported */ } };
+  function streak() {
+    const has = d => !!(S.history[dayKey(d)] || {}).count;
+    const d = new Date(); let n = 0;
+    if (!has(d)) d.setDate(d.getDate() - 1);          // today not read yet: the streak still stands until midnight
+    while (has(d)) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+  async function shareApp() {
+    const data = { title: 'تحصين · الرقية الشرعية', text: 'تحصين — الرقية الشرعية مرتبة صفحةً صفحة، قراءة واستماع، مع تذكير «هل قرأت التحصين؟»', url: SITE };
+    try {
+      if (navigator.share) await navigator.share(data);
+      else { await navigator.clipboard.writeText(SITE); toast('نُسخ رابط التطبيق'); }
+    } catch (e) { if (!e || e.name !== 'AbortError') toast('رابط التطبيق: ' + SITE); }
   }
   function startOver() { S.session = null; ensureSession(0); save(true); enterDir = ''; if (location.hash === '#/p/1') route(); else location.hash = '#/p/1'; }
 
@@ -247,7 +275,7 @@
   async function register(sub) {
     const r = await api('/subscribe', { subscription: sub.toJSON(), device: deviceLabel() });
     if (!r.ok) throw new Error(r.error || 'subscribe');
-    S.push = { ok: sub.endpoint }; save(true);
+    S.push = { ok: sub.endpoint, at: Date.now() }; save(true);
   }
   async function pushState() {
     if (!pushCapable()) return isIOS && !standalone() ? 'ios-browser' : 'unsupported';
@@ -258,7 +286,10 @@
     const sub = await currentSub();
     if (!sub) return 'off';
     if (subKey(sub) && subKey(sub) !== key) return 'off';         // made for an older key → subscribe again
-    if (S.push && S.push.ok === sub.endpoint) return 'on';
+    if (S.push && S.push.ok === sub.endpoint) {
+      if (!(Date.now() - (S.push.at || 0) < 24 * 3600 * 1000)) register(sub).catch(() => {});   // once a day: make sure the server still has this device
+      return 'on';
+    }
     try { await register(sub); return 'on'; } catch (e) { return 'offline'; }   // subscribed but the server never got it
   }
   async function enablePush() {
@@ -283,12 +314,20 @@
   }
   async function testNotification() {
     const sub = await currentSub(); if (!sub) return;
+    const body = { subscription: sub.toJSON() };
     toast('جارٍ الإرسال من الخادم…');
     try {
-      const r = await api('/test', { subscription: sub.toJSON() });
+      let r = await api('/test', body);
+      if (r.error === 'not-registered') { await register(sub); r = await api('/test', body); }
+      // a brand-new subscription can take a few seconds before the push service accepts it
+      for (let i = 0; i < 3 && r.error === 'not-ready'; i++) {
+        toast('الاشتراك جديد — لحظات ويُرسل الإشعار…');
+        await new Promise(res => setTimeout(res, 5000));
+        r = await api('/test', body);
+      }
       if (r.ok) toast('أُرسل الإشعار التجريبي — سيظهر خلال ثوانٍ');
       else if (r.error === 'too-soon') toast('انتظر قليلاً ثم أعد المحاولة');
-      else if (r.error === 'not-registered' || r.status === 404) { S.push = null; save(); toast('انتهى اشتراك هذا الجهاز — فعّل الإشعارات من جديد'); openPushSheet(); }
+      else if (r.error === 'not-ready') toast('لم يجهز الاشتراك بعد. أعد المحاولة بعد دقيقة');
       else toast('تعذّر الإرسال الآن، أعد المحاولة لاحقاً');
     } catch (e) { toast('تعذّر الاتصال بالخادم'); }
   }
@@ -375,7 +414,7 @@
     rep = 0;
     if (S.session) delete S.session.ayah[pageIdx];
     markDone(DATA.pages[pageIdx].id);
-    if (pageIdx + 1 >= DATA.pages.length) { finish(); return; }
+    if (pageIdx + 1 >= DATA.pages.length) { tryFinish(); return; }
     if (S.prefs.auto) { autoStart = DATA.pages[pageIdx + 1].kind === 'quran'; turn('next'); }
     else { qi = -1; ui(); toast('انتهت تلاوة هذه الصفحة'); }
   }
@@ -394,7 +433,7 @@
     pb.innerHTML = playing ? I.pause : I.play;
     pb.setAttribute('aria-label', playing ? 'إيقاف مؤقت' : 'تشغيل');
     const it = Q[qi], now = $('#pNow');
-    if (now) now.textContent = it ? (it.b ? 'البسملة' : 'الآية ' + it.n) : 'اضغط ▶ أو على أي آية';
+    if (now) now.textContent = it ? (it.b ? 'البسملة' : 'الآية ' + it.n) : 'اضغط ▶ للبدء';
     const rec = $('#pRec'); if (rec) rec.textContent = reciterName() + (S.prefs.repeat > 1 ? ` · المرة ${Math.min(rep + 1, S.prefs.repeat)} من ${S.prefs.repeat}` : '');
     const rb = $('#pRep'); if (rb) rb.textContent = S.prefs.repeat > 1 ? 'تكرار ' + S.prefs.repeat : 'بلا تكرار';
   }
@@ -505,6 +544,7 @@
     const today = (S.history[dayKey()] || { count: 0, ms: 0 });
     const listen = S.prefs.mode === 'listen';
     const due = !S.lastRead || Date.now() - S.lastRead >= REMIND_MS;
+    const st = streak();
     const sess = s ? `
       <section class="box">
         <div class="sess-top"><div><h3>جلسة قراءة جارية</h3><p class="sub">الصفحة ${s.page + 1} من ${P.length} · ${P[s.page].short}</p></div>${timerChip(true)}</div>
@@ -530,16 +570,18 @@
           <div class="big"><div><b>${today.count}</b><small>قراءات اليوم</small></div></div>
           ${weekHTML()}
         </div>
-        <div class="statline"><span>المجموع: <b>${S.total || 0}</b></span><span>${S.lastRead ? 'آخر قراءة: <b>' + ago(Date.now() - S.lastRead) + '</b>' : 'لا قراءات بعد'}</span></div>
+        <div class="statline" style="flex-wrap:wrap"><span>المجموع: <b>${S.total || 0}</b>${st >= 2 ? ' · أيام متتالية: <b>' + st + '</b>' : ''}</span><span>${S.lastRead ? 'آخر قراءة: <b>' + ago(Date.now() - S.lastRead) + '</b>' : 'لا قراءات بعد'}</span></div>
       </section>
       <div class="modes" role="group" aria-label="طريقة الاستخدام">
         <button class="mode" data-mode="read" aria-pressed="${!listen}"><span class="tag">الأساسي</span>${I.book}<h3>القراءة</h3><p>بخط مصحف المدينة، صفحةً بعد صفحة.</p></button>
         <button class="mode" data-mode="listen" aria-pressed="${listen}">${I.head}<h3>الاستماع</h3><p>تلاوة مع تظليل الآية التي تُتلى.</p></button>
       </div>
       <ol class="index">${P.map((p, i) => `<li class="${done.has(p.id) ? 'done' : ''}"><a href="#/p/${i + 1}">${star(i + 1)}<span class="tt"><b>${p.short}</b><small>${meta(p)}</small></span><span class="chk">${I.check}</span></a></li>`).join('')}</ol>
+      <button class="btn ghost block" id="shareBtn" style="margin-top:16px"><span style="display:inline-flex;width:20px;height:20px">${I.share.replace('<svg ', '<svg style="width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round" ')}</span> شارك التطبيق</button>
       <p class="foot">${DATA.source}<br>التلاوات الصوتية من موقع <a href="https://everyayah.com" target="_blank" rel="noopener">EveryAyah</a>.</p>`;
     app.querySelectorAll('.mode').forEach(b => b.addEventListener('click', () => { S.prefs.mode = b.dataset.mode; save(); renderHome(); }));
     $('#gear').addEventListener('click', openSheet);
+    $('#shareBtn').addEventListener('click', shareApp);
     const ib = $('#instBtn'); if (ib) ib.addEventListener('click', doInstall);
     const rp = $('#remPush');
     if (rp) { rp.addEventListener('click', openPushSheet); pushState().then(st => { if (['off', 'ios-browser'].includes(st)) rp.hidden = false; }).catch(() => {}); }
@@ -593,7 +635,7 @@
         <main id="stage" class="stage${listen ? ' listen' : ''}${enterDir ? ' in-' + enterDir : ''}">${body}${hint}</main>
         ${listen && Q.length ? `<div class="player">
           <div class="prow">
-            <div class="info"><b id="pNow"></b><small id="pRec"></small></div>
+            <div class="info"><b id="pNow" style="white-space:normal;line-height:1.3"></b><small id="pRec"></small></div>
             <button class="pbtn rep" id="pRep" aria-label="عدد مرات التكرار"></button>
             <div dir="ltr" style="display:flex;gap:6px;align-items:center">
               <button class="pbtn" id="pB" aria-label="الآية السابقة">${I.skipB}</button>
@@ -611,7 +653,7 @@
 
     const stage = $('#stage');
     attachSwipe(stage);
-    $('#nextBtn').addEventListener('click', () => { if (isLast) finish(); else turn('next'); });
+    $('#nextBtn').addEventListener('click', () => { if (isLast) tryFinish(); else turn('next'); });
     $('#prevBtn').addEventListener('click', () => turn('prev'));
     $('#gear').addEventListener('click', openSheet);
     $('#modeBtn').addEventListener('click', () => { S.prefs.mode = listen ? 'read' : 'listen'; save(); audio.pause(); saveScroll(); renderPage(i); restoreScroll(i); });
@@ -670,6 +712,7 @@
     $('#autoChk').checked = !!S.prefs.auto;
     refreshPushBtn();
     $('#wakeChk').checked = !!S.prefs.wake;
+    const v = $('#ver'); if (v) v.textContent = 'تحصين · الإصدار ' + VERSION;
   }
   function openSheet() { syncSheet(); $('#sheet').hidden = false; $('#sheetBackdrop').hidden = false; }
   function closeSheet() { $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true; }
@@ -703,6 +746,9 @@
       const dir = enterDir;
       renderPage(i);
       if (dir === 'next' && !(S.session.scroll[i] > 0)) window.scrollTo(0, 0); else restoreScroll(i);
+    } else if (h === '#/start') {
+      if (S.session) history.replaceState(null, '', '#/p/' + (S.session.page + 1)); else { ensureSession(0); history.replaceState(null, '', '#/p/1'); }
+      route();
     } else if (h === '#/done') renderDone();
     else { renderHome(); window.scrollTo(0, 0); }
   }
@@ -719,14 +765,14 @@
   document.addEventListener('visibilitychange', () => {
     lastTick = Date.now();
     if (document.visibilityState === 'hidden') { saveScroll(); save(true); }
-    else { requestWake(); if (onHome()) renderHome(); }
+    else { requestWake(); clearBadge(); if (onHome()) renderHome(); }
   });
   window.addEventListener('pagehide', () => { saveScroll(); save(true); });
 
   /* ---------- boot ---------- */
   applyPrefs();
   initSheet();
-  loadPushConfig().then(syncSWState);
+  loadPushConfig().then(() => { syncSWState(); if (S.push) pushState().catch(() => {}); }); clearBadge();
   fetch('data/ruqyah.json').then(r => r.json()).then(d => {
     DATA = d;
     remapSession(DATA.pages.map(p => p.id));

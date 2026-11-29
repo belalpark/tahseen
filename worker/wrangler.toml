@@ -4,6 +4,7 @@ name = "tahseen-push"
 main = "src/index.js"
 compatibility_date = "2025-10-01"
 workers_dev = true
+preview_urls = false
 
 # «هل قرأت التحصين؟» at 05:13, 11:13, 17:13, 23:13 Riyadh time (cron is UTC)
 [triggers]

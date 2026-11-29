@@ -1,9 +1,9 @@
 /* تحصين — offline cache. Pages, code and texts: network first (so updates show at once), cache when offline.
    Fonts and icons: cache first. Audio streams from the network and is never cached here. */
-const CACHE = 'tahseen-v6';
+const CACHE = 'tahseen-v7';
 const STATE = 'tahseen-state';   // written by the app: time of the last counted reading
 const ASSETS = [
-  './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'data/push.json', 'manifest.webmanifest',
   'fonts/UthmanicHafs-v-3.0.ttf', 'fonts/amiri-700.woff2', 'fonts/amiri-latin-700.woff2',
   'fonts/ruqaa-700.woff2', 'fonts/ruqaa-latin-700.woff2',
   'icons/logo-mark.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'
@@ -52,14 +52,17 @@ self.addEventListener('push', e => {
     if (!last) body = 'لم تُسجَّل قراءة محتسبة بعد. اضغط لبدء الرقية.';
     else if (since < 6 * 3600 * 1000) body = 'آخر قراءة محتسبة ' + ago(since) + ' — بارك الله فيك.';
     else body = 'آخر قراءة محتسبة ' + ago(since) + '. اضغط لبدء الرقية.';
+    // a dot on the app icon while a reading is due (cleared when the app is opened)
+    try { if (d.kind !== 'test' && (!last || since >= 6 * 3600 * 1000) && self.navigator.setAppBadge) self.navigator.setAppBadge(1).catch(() => {}); } catch (err) { /* unsupported */ }
     return self.registration.showNotification(d.title || 'هل قرأت التحصين؟', {
-      body: d.body || body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+      body: d.body || body, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
       tag: 'tahseen-remind', renotify: true, lang: 'ar', dir: 'rtl', data: { url: d.url || './' }
     });
   }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  try { if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(() => {}); } catch (err) { /* unsupported */ }
   const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const w = list.find(c => c.url.startsWith(self.registration.scope));

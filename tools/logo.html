@@ -11,8 +11,8 @@ html,body{margin:0;background:transparent;overflow:hidden}
  <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter>
 </defs>
 <g id="bgGroup"><rect width="512" height="512" rx="0" fill="url(#bg)"/></g>
-<circle cx="256" cy="256" r="200" fill="url(#glow)"/>
-<g transform="translate(256 256)" filter="url(#sh)">
+<circle id="glowC" cx="256" cy="256" r="200" fill="url(#glow)"/>
+<g id="art" transform="translate(256 256)" filter="url(#sh)">
   <!-- outer octagram -->
   <g fill="none" stroke="url(#g2)" stroke-width="11" stroke-linejoin="miter">
     <rect x="-162" y="-162" width="324" height="324"/>
@@ -22,7 +22,7 @@ html,body{margin:0;background:transparent;overflow:hidden}
     <rect x="-140" y="-140" width="280" height="280"/>
     <rect x="-140" y="-140" width="280" height="280" transform="rotate(45)"/>
   </g>
-  <circle r="132" fill="#072a1b" opacity=".55"/>
+  <circle id="disc" r="132" fill="#072a1b" opacity=".55"/>
   <circle r="132" fill="none" stroke="url(#g2)" stroke-width="3"/>
   <!-- small dome / finial -->
   <path d="M0 -112 C10 -98 26 -92 26 -76 L-26 -76 C-26 -92 -10 -98 0 -112 Z" fill="url(#g)"/>
@@ -33,4 +33,11 @@ html,body{margin:0;background:transparent;overflow:hidden}
   <!-- bottom ornament -->
   <g fill="url(#g)"><path d="M0 78 l9 9 l-9 9 l-9 -9 Z"/><rect x="-70" y="86" width="52" height="2.5" rx="1"/><rect x="18" y="86" width="52" height="2.5" rx="1"/></g>
 </g>
-</svg><script>if(location.hash==="#mark")document.getElementById("bgGroup").style.display="none";</script></body></html>
+</svg><script>
+// #mark: no background (in-app logo). #maskable: artwork inside the adaptive-icon safe zone.
+// #badge: outline only, for the monochrome notification badge.
+var h=location.hash,E=function(i){return document.getElementById(i)};
+if(h==="#mark"||h==="#badge")E("bgGroup").style.display="none";
+if(h==="#maskable"){E("art").setAttribute("transform","translate(256 256) scale(.76)");E("glowC").setAttribute("r","152");}
+if(h==="#badge"){E("glowC").style.display="none";E("disc").style.display="none";E("art").removeAttribute("filter");}
+</script></body></html>
