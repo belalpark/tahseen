@@ -14,7 +14,7 @@
     { id: 'Husary_128kbps', name: 'محمود خليل الحصري' },
     { id: 'Minshawy_Murattal_128kbps', name: 'محمد صديق المنشاوي' }
   ];
-  const VERSION = '1.4';
+  const VERSION = '1.5';
   const SITE = 'https://belalpark.github.io/tahseen/';
   const AUDIO_BASE = 'https://everyayah.com/data/';
   const MIN_SESSION_MS = 4 * 60 * 1000;      // a reading shorter than this is not counted
@@ -38,7 +38,7 @@
 
   /* ---------- state (localStorage) ---------- */
   const KEY = 'tahseen.v2', OLD_KEY = 'tahseen.v1';
-  const DEF = { fs: 1, theme: 'dark', mode: 'read', reciter: RECITERS[0].id, repeat: 1, auto: true, wake: true };
+  const DEF = { fs: 1, theme: 'dark', mode: 'read', reciter: RECITERS[0].id, repeat: 1, auto: true, wake: true, nRuq: true, nZah: false };
   let S = { prefs: Object.assign({}, DEF), session: null, history: {}, lastRead: 0, total: 0, installSeen: 0, lastResult: null };
   try {
     const j = JSON.parse(localStorage.getItem(KEY) || 'null');
@@ -56,7 +56,30 @@
   const save = now => { clearTimeout(saveT); if (now) writeNow(); else saveT = setTimeout(writeNow, 400); };
   if (hadOldSetup) writeNow();
 
-  let DATA = null;
+  let DATA = null;             // data/ruqyah.json — الرقية
+  let ZDATA = null;            // data/zahrawayn.json — الزهراوان (البقرة وآل عمران) in 7 daily parts, loaded when first needed
+  let book = 'ruq';            // which text the reader is showing: 'ruq' or 'zah'
+  let goMark = false;          // the next page render should scroll to the stop mark
+  const pagesOf = () => (book === 'zah' ? ZDATA : DATA).pages;
+  const base = () => (book === 'zah' ? '#/z/' : '#/p/');
+  // الزهراوان: one part every two hours from 8:00, so the seventh ends before 22:00
+  const ZAH_HOURS = [8, 10, 12, 14, 16, 18, 20];
+  const ORD = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع'];
+  const hourLabel = h => (h % 12 || 12) + ':00 ' + (h < 12 ? 'ص' : 'م');
+  // today's progress in الزهراوان; a new day starts again from the first part
+  function zahState() {
+    const d = dayKey();
+    if (!S.zah) S.zah = { day: d, done: [], page: 0, scroll: {}, ayah: {}, mark: null, days: {} };
+    if (S.zah.day !== d) Object.assign(S.zah, { day: d, done: [], page: 0, scroll: {}, ayah: {}, mark: null });
+    return S.zah;
+  }
+  const zahNext = () => { const z = zahState(); for (let k = 0; k < 7; k++) if (!z.done.includes(k)) return k; return -1; };
+  // the reading state of the open text: { page, scroll, ayah, mark }
+  const rstate = () => (book === 'zah' ? zahState() : S.session);
+  function loadZ() {
+    if (ZDATA) return Promise.resolve(ZDATA);
+    return fetch('data/zahrawayn.json').then(r => r.json()).then(d => { ZDATA = d; S.zparts = d.pages.map(p => p.sub); save(); syncSWState(); return d; });
+  }
   let pageIdx = -1, enterDir = '', turning = false;
 
   /* ---------- icons ---------- */
@@ -76,7 +99,8 @@
     bell: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
     share: '<svg viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v9h14v-9h-1"/></svg>',
     plusSq: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>',
-    swipe: '<svg viewBox="0 0 24 24"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg>'
+    swipe: '<svg viewBox="0 0 24 24"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg>',
+    mark: '<svg viewBox="0 0 24 24"><path d="M7 3.5h10v17l-5-4-5 4z"/></svg>'
   };
   const frame = '<svg viewBox="0 0 440 64" aria-hidden="true"><defs><linearGradient id="fg" x1="0" x2="1"><stop offset="0" stop-color="#8a6224"/><stop offset=".5" stop-color="#fff0c0"/><stop offset="1" stop-color="#8a6224"/></linearGradient></defs><path d="M30 3H410L437 32L410 61H30L3 32Z" fill="none" stroke="url(#fg)" stroke-width="2.5"/><path d="M38 10H402L422 32L402 54H38L18 32Z" fill="none" stroke="url(#fg)" stroke-width="1" opacity=".7"/><path d="M14 32l6-6 6 6-6 6zM414 32l6-6 6 6-6 6z" fill="url(#fg)"/></svg>';
   const star = n => `<span class="star" aria-hidden="true"><i></i><span>${n}</span></span>`;
@@ -113,15 +137,16 @@
       const re = o => { const n = {}; Object.keys(o || {}).forEach(k => { const j = to(+k); if (j >= 0) n[j] = o[k]; }); return n; };
       s.scroll = re(s.scroll); s.ayah = re(s.ayah);
       const j = to(s.page); s.page = j >= 0 ? j : 0;
+      if (s.mark) { const m = to(s.mark.page); if (m >= 0) s.mark.page = m; else s.mark = null; }
     }
     s.order = ids; save();
   }
   const markDone = id => { const s = S.session; if (s && !s.done.includes(id)) { s.done.push(id); save(); } };
   function saveScroll() {
-    if (pageIdx >= 0 && S.session) { S.session.scroll[pageIdx] = Math.round(window.scrollY); S.session.page = pageIdx; save(); }
+    const t = rstate(); if (pageIdx >= 0 && t) { t.scroll[pageIdx] = Math.round(window.scrollY); t.page = pageIdx; save(); }
   }
   let lastTick = Date.now();
-  const isActive = () => !!S.session && ((document.visibilityState === 'visible' && pageIdx >= 0) || (!audio.paused && !!audio.getAttribute('src')));
+  const isActive = () => book === 'ruq' && !!S.session && ((document.visibilityState === 'visible' && pageIdx >= 0) || (!audio.paused && !!audio.getAttribute('src')));
   function updateTimer() {
     if (!S.session) return;
     const ok = S.session.activeMs >= MIN_SESSION_MS;
@@ -178,7 +203,7 @@
       else { await navigator.clipboard.writeText(SITE); toast('نُسخ رابط التطبيق'); }
     } catch (e) { if (!e || e.name !== 'AbortError') toast('رابط التطبيق: ' + SITE); }
   }
-  function startOver() { S.session = null; ensureSession(0); save(true); enterDir = ''; if (location.hash === '#/p/1') route(); else location.hash = '#/p/1'; }
+  function startOver() { book = 'ruq'; S.session = null; ensureSession(0); save(true); enterDir = ''; if (location.hash === '#/p/1') route(); else location.hash = '#/p/1'; }
 
   /* ---------- wake lock ---------- */
   let wake = null;
@@ -257,7 +282,7 @@
   }
   // the service worker reads these to word the notification and to renew an expired subscription
   function syncSWState() {
-    try { caches.open('tahseen-state').then(c => c.put('state.json', new Response(JSON.stringify({ lastRead: S.lastRead || 0, api: PUSH ? PUSH.api : '' }), { headers: { 'Content-Type': 'application/json' } }))); } catch (e) { /* ignore */ }
+    try { caches.open('tahseen-state').then(c => c.put('state.json', new Response(JSON.stringify({ lastRead: S.lastRead || 0, api: PUSH ? PUSH.api : '', zah: S.zah ? { day: S.zah.day, done: S.zah.done } : null, zparts: S.zparts || null }), { headers: { 'Content-Type': 'application/json' } }))); } catch (e) { /* ignore */ }
   }
   async function currentSub() {
     if (!pushCapable()) return null;
@@ -273,9 +298,25 @@
   }
   const subKey = sub => sub.options && sub.options.applicationServerKey ? b64u(sub.options.applicationServerKey) : '';
   async function register(sub) {
-    const r = await api('/subscribe', { subscription: sub.toJSON(), device: deviceLabel() });
+    const z = zahState();
+    const r = await api('/subscribe', {
+      subscription: sub.toJSON(), device: deviceLabel(),
+      tz: -new Date().getTimezoneOffset(),                                   // reminders follow the phone's own clock
+      topics: { ruq: S.prefs.nRuq !== false, zah: !!S.prefs.nZah },
+      zah: { day: z.day, count: z.done.length }                              // the server skips parts already read today
+    });
     if (!r.ok) throw new Error(r.error || 'subscribe');
-    S.push = { ok: sub.endpoint, at: Date.now() }; save(true);
+    S.push = { ok: sub.endpoint, at: Date.now(), v: 2 }; save(true);
+  }
+  // tell the server what changed (which reminders, or today's progress in الزهراوان)
+  async function reportProgress() {
+    if (!S.push || !PUSH) return;
+    try { const sub = await currentSub(); if (sub) await register(sub); } catch (e) { /* retried on the next daily check */ }
+  }
+  async function enableZahReminders() {
+    S.prefs.nZah = true; save();
+    if (S.push) { await reportProgress(); toast('فُعّل تذكير الأقسام'); if (location.hash === '#/z') renderZah(); }
+    else openPushSheet();
   }
   async function pushState() {
     if (!pushCapable()) return isIOS && !standalone() ? 'ios-browser' : 'unsupported';
@@ -287,7 +328,7 @@
     if (!sub) return 'off';
     if (subKey(sub) && subKey(sub) !== key) return 'off';         // made for an older key → subscribe again
     if (S.push && S.push.ok === sub.endpoint) {
-      if (!(Date.now() - (S.push.at || 0) < 24 * 3600 * 1000)) register(sub).catch(() => {});   // once a day: make sure the server still has this device
+      if (S.push.v !== 2 || !(Date.now() - (S.push.at || 0) < 24 * 3600 * 1000)) register(sub).catch(() => {});   // once a day: make sure the server still has this device
       return 'on';
     }
     try { await register(sub); return 'on'; } catch (e) { return 'offline'; }   // subscribed but the server never got it
@@ -304,6 +345,7 @@
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
       await register(sub); syncSWState();
       toast('تم تفعيل الإشعارات ✓');
+      if (location.hash === '#/z' && ZDATA) renderZah();
     } catch (e) { toast('تعذّر تفعيل الإشعارات. تحقّق من الاتصال وأعد المحاولة'); }
     openPushSheet();
   }
@@ -340,7 +382,9 @@
     closeSheet();
     openModal('<div class="sheet-grip"></div><h2>الإشعارات</h2><p class="note">جارٍ التحقق…</p>');
     const st = await pushState();
-    const times = '<p class="note">يصل التذكير «هل قرأت التحصين؟» أربع مرات يومياً: نحو 5 فجراً، 11 ظهراً، 5 عصراً، 11 مساءً (بتوقيت السعودية).</p>';
+    const times = '<p class="note">تذكير الرقية «هل قرأت التحصين؟»: 5 فجراً، 11 ظهراً، 5 عصراً، 11 مساءً. تذكير الزهراوين: قسم كل ساعتين من 8 صباحاً إلى 8 مساءً. المواعيد بتوقيت جهازك.</p>';
+    const topics = `<div class="set-row"><label for="nRuq">تذكير الرقية (كل 6 ساعات)</label><input type="checkbox" id="nRuq" class="switch"${S.prefs.nRuq !== false ? ' checked' : ''}></div>
+      <div class="set-row"><label for="nZah">تذكير الزهراوين (7 أقسام في اليوم)</label><input type="checkbox" id="nZah" class="switch"${S.prefs.nZah ? ' checked' : ''}></div>`;
     const H = t => `<div class="sheet-grip"></div><h2>${t}</h2>`;
     let html;
     if (st === 'ios-browser') html = H('الإشعارات على آيفون') + `<p class="note" style="font-size:17px">آيفون يسمح بالإشعارات فقط للتطبيق المضاف إلى الشاشة الرئيسية (iOS 16.4 أو أحدث). أضِف «تحصين» إلى الشاشة الرئيسية، ثم افتحه من أيقونته وفعّل الإشعارات.</p>
@@ -349,8 +393,8 @@
     else if (st === 'no-server') html = H('الإشعارات') + '<p class="note" style="font-size:17px">الإشعارات قيد التجهيز، وستتوفر قريباً بإذن الله.</p><button class="btn gold block" data-close>حسناً</button>';
     else if (st === 'offline') html = H('الإشعارات') + '<p class="note" style="font-size:17px">تعذّر الاتصال بخادم الإشعارات. تأكد من الإنترنت ثم أعد المحاولة.</p><div class="modal-actions"><button class="btn ghost" data-close>إغلاق</button><button class="btn gold" id="pRetry">إعادة المحاولة</button></div>';
     else if (st === 'denied') html = H('الإشعارات محظورة') + '<p class="note" style="font-size:17px">سبق رفض الإشعارات لهذا التطبيق. فعّلها من إعدادات الجهاز: الإعدادات ← الإشعارات ← تحصين (آيفون)، أو من إعدادات الموقع في المتصفح (أندرويد)، ثم ارجع هنا.</p><button class="btn gold block" data-close>حسناً</button>';
-    else if (st === 'off') html = H('فعّل التذكير') + times + `<div class="modal-actions"><button class="btn ghost" data-close>لاحقاً</button><button class="btn gold" id="pOn">تفعيل الإشعارات</button></div>`;
-    else html = H('الإشعارات مفعّلة ✓') + times + `<div class="modal-actions"><button class="btn gold" id="pTest">إشعار تجريبي</button><button class="btn ghost" id="pOff">إيقاف</button></div><button class="btn ghost block" data-close>تم</button>`;
+    else if (st === 'off') html = H('فعّل التذكير') + topics + times + `<div class="modal-actions"><button class="btn ghost" data-close>لاحقاً</button><button class="btn gold" id="pOn">تفعيل الإشعارات</button></div>`;
+    else html = H('الإشعارات مفعّلة ✓') + topics + times + `<div class="modal-actions"><button class="btn gold" id="pTest">إشعار تجريبي</button><button class="btn ghost" id="pOff">إيقاف</button></div><button class="btn ghost block" data-close>تم</button>`;
     openModal(html);
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
     on('#pIos', iosInstallSheet);
@@ -358,6 +402,7 @@
     on('#pOff', disablePush);
     on('#pTest', testNotification);
     on('#pRetry', openPushSheet);
+    ['nRuq', 'nZah'].forEach(k => { const c = $('#' + k); if (c) c.addEventListener('change', () => { S.prefs[k] = c.checked; save(); reportProgress(); if (location.hash === '#/z' && ZDATA) renderZah(); }); });
     refreshPushBtn();
   }
 
@@ -389,7 +434,7 @@
   function playAt(k) {
     if (!Q[k]) return;
     qi = k;
-    if (S.session && pageIdx >= 0) { S.session.ayah[pageIdx] = k; save(); }
+    if (rstate() && pageIdx >= 0) { rstate().ayah[pageIdx] = k; setMark(pageIdx, k, true); }   // the stop mark follows the recitation
     highlight(k);
     audio.src = urlFor(Q[k]);
     const pr = audio.play();
@@ -401,7 +446,7 @@
     if (!Q.length) return;
     if (audio.paused) {
       if (qi < 0 || !audio.getAttribute('src')) {
-        const saved = S.session && S.session.ayah[pageIdx];
+        const saved = rstate() && rstate().ayah[pageIdx];
         playAt(Number.isInteger(saved) && saved >= 0 && saved < Q.length ? saved : 0);
       } else audio.play().catch(() => {});
     } else audio.pause();
@@ -412,7 +457,8 @@
     rep++;
     if (rep < S.prefs.repeat) { playAt(0); return; }
     rep = 0;
-    if (S.session) delete S.session.ayah[pageIdx];
+    if (rstate()) delete rstate().ayah[pageIdx];
+    if (book === 'zah') { qi = -1; ui(); toast('انتهت تلاوة القسم — اضغط «أنجزت»'); return; }
     markDone(DATA.pages[pageIdx].id);
     if (pageIdx + 1 >= DATA.pages.length) { tryFinish(); return; }
     if (S.prefs.auto) { autoStart = DATA.pages[pageIdx + 1].kind === 'quran'; turn('next'); }
@@ -439,7 +485,7 @@
   }
   function mediaMeta() {
     if (!('mediaSession' in navigator) || pageIdx < 0) return;
-    const p = DATA.pages[pageIdx], it = Q[qi];
+    const p = pagesOf()[pageIdx], it = Q[qi];
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: p.short + (it && !it.b ? ' · الآية ' + it.n : ''), artist: reciterName(), album: 'تحصين',
@@ -473,9 +519,9 @@
   function turn(dir) {
     if (turning || !DATA) return;
     const j = dir === 'next' ? pageIdx + 1 : pageIdx - 1;
-    if (j < 0 || j >= DATA.pages.length) return;
+    if (j < 0 || j >= pagesOf().length) return;
     turning = true;
-    if (dir === 'next') markDone(DATA.pages[pageIdx].id);
+    if (dir === 'next' && book === 'ruq') markDone(DATA.pages[pageIdx].id);
     saveScroll();
     const st = $('#stage');
     if (st) {
@@ -483,15 +529,22 @@
       setFlip(st, (dir === 'next' ? 1 : -1) * window.innerWidth * 1.05);
     }
     if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* ignore */ } }
-    setTimeout(() => { turning = false; enterDir = dir; location.hash = '#/p/' + (j + 1); }, 230);
+    setTimeout(() => { turning = false; enterDir = dir; location.hash = base() + (j + 1); }, 230);
   }
   function attachSwipe(stage) {
-    let g = null;
+    let g = null, pinch = null;
+    const dist = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     stage.addEventListener('touchstart', e => {
+      if (e.touches.length === 2) {            // two fingers: pinch to change the text size
+        if (g && g.on) { stage.classList.remove('dragging'); springBack(stage); }
+        g = null; pinch = { d: dist(e) || 1, fs: S.prefs.fs, a: anchorEl() };
+        return;
+      }
       if (e.touches.length !== 1 || turning) { g = null; return; }
       const t = e.touches[0]; g = { x: t.clientX, y: t.clientY, t: performance.now(), dx: 0, on: false };
     }, { passive: true });
     stage.addEventListener('touchmove', e => {
+      if (pinch) { if (e.touches.length === 2) setZoom(pinch.fs * dist(e) / pinch.d, pinch.a); return; }
       if (!g) return;
       const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
       if (!g.on) {
@@ -499,23 +552,75 @@
         else if (Math.abs(dy) > 12) { g = null; return; }
         else return;
       }
-      const canNext = pageIdx < DATA.pages.length - 1, canPrev = pageIdx > 0;
+      const canNext = pageIdx < pagesOf().length - 1, canPrev = pageIdx > 0;
       let x = dx;
       if ((x > 0 && !canNext) || (x < 0 && !canPrev)) x *= 0.25;   // resist at the ends
       g.dx = x; setFlip(stage, x);
     }, { passive: true });
-    const end = () => {
+    const end = e => {
+      if (pinch) { if (!e.touches || e.touches.length < 2) { pinch = null; save(true); } g = null; return; }
       if (!g || !g.on) { g = null; return; }
       stage.classList.remove('dragging');
       const w = window.innerWidth, v = Math.abs(g.dx) / Math.max(1, performance.now() - g.t);
       const dir = g.dx > 0 ? 'next' : 'prev';
-      const allowed = dir === 'next' ? pageIdx < DATA.pages.length - 1 : pageIdx > 0;
+      const allowed = dir === 'next' ? pageIdx < pagesOf().length - 1 : pageIdx > 0;
       if (allowed && (Math.abs(g.dx) > w * 0.22 || (v > 0.6 && Math.abs(g.dx) > 40))) turn(dir);
       else springBack(stage);
       g = null;
     };
     stage.addEventListener('touchend', end);
     stage.addEventListener('touchcancel', end);
+  }
+
+  /* ---------- text size (buttons, pinch, settings) ---------- */
+  const topbarH = () => { const t = $('.topbar'); return t ? t.offsetHeight : 0; };
+  // the first ayah still visible under the top bar — kept in place while the size changes
+  function anchorEl() {
+    const top = topbarH() + 4;
+    return [...document.querySelectorAll('#stage [data-q]')].find(e => e.getBoundingClientRect().bottom > top) || null;
+  }
+  // justified like the mushaf while a line holds enough words; centred when the text is large (no wide gaps)
+  function fitText() {
+    const stg = $('#stage'), m = stg && stg.querySelector('.mushaf');
+    if (m) stg.classList.toggle('loose', m.clientWidth / parseFloat(getComputedStyle(m).fontSize) < 12.5);
+  }
+  function setZoom(fs, a) {
+    fs = Math.min(1.8, Math.max(0.7, Math.round(fs * 100) / 100));
+    if (fs === S.prefs.fs) return;
+    a = a || anchorEl();
+    const before = a ? a.getBoundingClientRect().top : 0;
+    S.prefs.fs = fs; applyPrefs(); fitText();
+    if (a) window.scrollBy(0, a.getBoundingClientRect().top - before);
+    save();
+  }
+
+  /* ---------- stop mark (علامة التوقف) ---------- */
+  function setMark(i, q, quiet) {
+    const t = rstate(); if (!t) return;
+    const el = document.querySelector(`#stage [data-q="${q}"]`);
+    const same = t.mark && t.mark.page === i && t.mark.q === q;
+    document.querySelectorAll('#stage .mark').forEach(e => e.classList.remove('mark'));
+    if (same && !quiet) { t.mark = null; toast('أُزيلت علامة التوقف'); }
+    else {
+      const label = el ? (el.dataset.n ? 'سورة ' + el.dataset.s + ' · الآية ' + el.dataset.n : 'البسملة') : '';
+      t.mark = { page: i, q, label };
+      if (el) el.classList.add('mark');
+      if (!quiet) toast('علامة التوقف عند ' + (el && el.dataset.n ? 'الآية ' + el.dataset.n : 'البسملة'));
+    }
+    const mb = $('#markBtn'); if (mb) mb.classList.toggle('on', !!t.mark);
+    save(!quiet);
+  }
+  function scrollToMark() {
+    const el = $('#stage .mark'); if (!el) return false;
+    const go = () => { const r = el.getClientRects()[0] || el.getBoundingClientRect(); window.scrollTo(0, Math.max(0, window.scrollY + r.top - topbarH() - 28)); };
+    go();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => requestAnimationFrame(go));
+    return true;
+  }
+  function gotoMark() {
+    const t = rstate(), m = t && t.mark;
+    if (!m) return toast(S.prefs.mode === 'listen' ? 'علامة التوقف تتبع الآية التي تُتلى' : 'اضغط على أي آية لوضع علامة التوقف عندها');
+    if (m.page === pageIdx) scrollToMark(); else { goMark = true; enterDir = ''; location.hash = base() + (m.page + 1); }
   }
 
   /* ---------- views ---------- */
@@ -537,6 +642,19 @@
       `<div class="${i === 6 ? 'wk-today' : ''}"><em>${counts[i] || ''}</em><i style="height:${Math.round(counts[i] / max * 46) + 4}px"></i><span>${names[d.getDay()]}</span></div>`).join('') + '</div>';
   }
 
+  const zahChips = z => '<div class="zchips">' + ZAH_HOURS.map((h, k) => `<i class="${z.done.includes(k) ? 'ok' : k === zahNext() ? 'nx' : ''}">${k + 1}</i>`).join('') + '</div>';
+  function zahCardHTML() {
+    const z = zahState(), nx = zahNext();
+    const line = nx < 0 ? 'أتممت أقسام اليوم السبعة — تقبّل الله منك.'
+      : `القسم ${ORD[nx]}${S.zparts ? ' · ' + S.zparts[nx] : ''} · موعده ${hourLabel(ZAH_HOURS[nx])}`;
+    return `<section class="box">
+        <div class="sess-top"><div><h3>الزهراوان</h3><p class="sub">البقرة وآل عمران · 7 أقسام في اليوم</p></div><span class="tchip" style="font-size:16px"><b>${z.done.length} / 7</b></span></div>
+        ${zahChips(z)}
+        <p class="sub" style="margin-top:8px">${line}</p>
+        <div class="row2">${nx < 0 ? '<a class="btn gold" href="#/z">عرض الأقسام</a>' : `<a class="btn gold" href="#/z/${nx + 1}" id="zGo">اقرأ القسم ${ORD[nx]}</a>`}<a class="btn ghost" href="#/z">${nx < 0 ? 'الورد' : 'الأقسام'}</a></div>
+      </section>`;
+  }
+
   function renderHome() {
     pageIdx = -1; releaseWake();
     if (!audio.paused) audio.pause();
@@ -544,16 +662,17 @@
     const today = (S.history[dayKey()] || { count: 0, ms: 0 });
     const listen = S.prefs.mode === 'listen';
     const due = !S.lastRead || Date.now() - S.lastRead >= REMIND_MS;
-    const st = streak();
+    const stk = streak();
+    const tp = s ? (s.mark ? s.mark.page : s.page) : 0;      // where «أكمل من حيث توقفت» goes
     const sess = s ? `
       <section class="box">
-        <div class="sess-top"><div><h3>جلسة قراءة جارية</h3><p class="sub">الصفحة ${s.page + 1} من ${P.length} · ${P[s.page].short}</p></div>${timerChip(true)}</div>
+        <div class="sess-top"><div><h3>الرقية</h3><p class="sub">جلسة جارية · الصفحة ${tp + 1} من ${P.length} · ${P[tp].short}</p></div>${timerChip(true)}</div>
         <div class="prog"><i style="width:${Math.round(done.size / P.length * 100)}%"></i></div>
-        <p class="sub" style="margin-top:8px">${s.activeMs >= MIN_SESSION_MS ? 'تجاوزت 4 دقائق — ستُحتسب القراءة عند الإتمام.' : 'تُحتسب القراءة إذا تجاوزت مدة الجلسة 4 دقائق.'}</p>
-        <div class="row2"><a class="btn gold" href="#/p/${s.page + 1}" id="resumeBtn">أكمل من حيث توقفت</a><button class="btn ghost" id="restartBtn">ابدأ من جديد</button></div>
+        <p class="sub" style="margin-top:8px">${s.mark ? 'علامة التوقف: ' + s.mark.label + '.' : (s.activeMs >= MIN_SESSION_MS ? 'تجاوزت 4 دقائق — ستُحتسب القراءة عند الإتمام.' : 'تُحتسب القراءة إذا تجاوزت مدة الجلسة 4 دقائق.')}</p>
+        <div class="row2"><a class="btn gold" href="#/p/${tp + 1}" id="resumeBtn">أكمل من حيث توقفت</a><button class="btn ghost" id="restartBtn">ابدأ من جديد</button></div>
       </section>` : `
       <section class="box">
-        <h3>ابدأ قراءة الرقية</h3><p class="sub">${P.length} صفحات · تُحتسب القراءة إذا تجاوزت 4 دقائق</p>
+        <h3>الرقية</h3><p class="sub">${P.length} صفحات · تُحتسب القراءة إذا تجاوزت 4 دقائق</p>
         <div style="margin-top:12px"><button class="btn gold block" id="startBtn">${listen ? 'ابدأ الاستماع' : 'ابدأ القراءة'}</button></div>
       </section>`;
     app.innerHTML = `
@@ -565,17 +684,19 @@
       ${installCard()}
       ${due ? `<div class="remind">${I.bell}<div><b>هل قرأت التحصين؟</b><small>${S.lastRead ? 'آخر قراءة محتسبة ' + ago(Date.now() - S.lastRead) : 'لم تُسجَّل قراءة محتسبة بعد'}</small></div><button class="btn ghost small" id="remPush" style="flex:none;padding:7px 10px;font-size:14.5px" hidden>فعّل الإشعارات</button></div>` : ''}
       ${sess}
+      ${zahCardHTML()}
       <section class="box">
         <div class="stats">
-          <div class="big"><div><b>${today.count}</b><small>قراءات اليوم</small></div></div>
+          <div class="big"><div><b>${today.count}</b><small>رقية اليوم</small></div></div>
           ${weekHTML()}
         </div>
-        <div class="statline" style="flex-wrap:wrap"><span>المجموع: <b>${S.total || 0}</b>${st >= 2 ? ' · أيام متتالية: <b>' + st + '</b>' : ''}</span><span>${S.lastRead ? 'آخر قراءة: <b>' + ago(Date.now() - S.lastRead) + '</b>' : 'لا قراءات بعد'}</span></div>
+        <div class="statline" style="flex-wrap:wrap"><span>المجموع: <b>${S.total || 0}</b>${stk >= 2 ? ' · أيام متتالية: <b>' + stk + '</b>' : ''}</span><span>${S.lastRead ? 'آخر قراءة: <b>' + ago(Date.now() - S.lastRead) + '</b>' : 'لا قراءات بعد'}</span></div>
       </section>
       <div class="modes" role="group" aria-label="طريقة الاستخدام">
         <button class="mode" data-mode="read" aria-pressed="${!listen}"><span class="tag">الأساسي</span>${I.book}<h3>القراءة</h3><p>بخط مصحف المدينة، صفحةً بعد صفحة.</p></button>
         <button class="mode" data-mode="listen" aria-pressed="${listen}">${I.head}<h3>الاستماع</h3><p>تلاوة مع تظليل الآية التي تُتلى.</p></button>
       </div>
+      <h3 class="sec">صفحات الرقية</h3>
       <ol class="index">${P.map((p, i) => `<li class="${done.has(p.id) ? 'done' : ''}"><a href="#/p/${i + 1}">${star(i + 1)}<span class="tt"><b>${p.short}</b><small>${meta(p)}</small></span><span class="chk">${I.check}</span></a></li>`).join('')}</ol>
       <button class="btn ghost block" id="shareBtn" style="margin-top:16px"><span style="display:inline-flex;width:20px;height:20px">${I.share.replace('<svg ', '<svg style="width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round" ')}</span> شارك التطبيق</button>
       <p class="foot">${DATA.source}<br>التلاوات الصوتية من موقع <a href="https://everyayah.com" target="_blank" rel="noopener">EveryAyah</a>.</p>`;
@@ -584,20 +705,86 @@
     $('#shareBtn').addEventListener('click', shareApp);
     const ib = $('#instBtn'); if (ib) ib.addEventListener('click', doInstall);
     const rp = $('#remPush');
-    if (rp) { rp.addEventListener('click', openPushSheet); pushState().then(st => { if (['off', 'ios-browser'].includes(st)) rp.hidden = false; }).catch(() => {}); }
+    if (rp) { rp.addEventListener('click', openPushSheet); pushState().then(x => { if (['off', 'ios-browser'].includes(x)) rp.hidden = false; }).catch(() => {}); }
     const sb = $('#startBtn'); if (sb) sb.addEventListener('click', startOver);
+    const rs = $('#resumeBtn'); if (rs) rs.addEventListener('click', () => { goMark = true; });
+    const zg = $('#zGo'); if (zg) zg.addEventListener('click', () => { goMark = true; });
     const rb = $('#restartBtn'); if (rb) rb.addEventListener('click', () => confirmSheet('البدء من جديد', 'ستبدأ جلسة جديدة من الصفحة الأولى، ويُصفَّر عدّاد الجلسة الحالية دون احتسابها.', 'ابدأ من جديد', startOver));
   }
 
+  /* ---------- الزهراوان: the day's seven parts ---------- */
+  function renderZah() {
+    pageIdx = -1; releaseWake();
+    if (!audio.paused) audio.pause();
+    const z = zahState(), P = ZDATA.pages, nx = zahNext();
+    const full = Object.values(z.days || {}).filter(n => n >= 7).length;
+    app.innerHTML = `
+      <header class="apphead">
+        <a class="icon-btn" href="#/" aria-label="الرئيسية">${I.home}</a>
+        <h1 class="goldtxt">الزهراوان</h1>
+        <button class="icon-btn" id="gear" aria-label="الإعدادات">${I.gear}</button>
+      </header>
+      <section class="box">
+        <div class="sess-top"><div><h3>ورد اليوم</h3><p class="sub">البقرة وآل عمران في 7 أقسام</p></div><span class="tchip" style="font-size:16px"><b>${z.done.length} / 7</b></span></div>
+        ${zahChips(z)}
+        <p class="sub" style="margin-top:8px">قسم كل ساعتين من 8 صباحاً، فيكتمل الورد قبل 10 مساءً. اقرأ القسم ثم اضغط «أنجزت»، ويبدأ العدّ من جديد كل يوم.${full ? ' أيام مكتملة: <b>' + full + '</b>.' : ''}</p>
+        <div style="margin-top:12px" id="zRem"></div>
+      </section>
+      <ol class="index">${P.map((p, k) => `<li class="${z.done.includes(k) ? 'done' : ''}"><a href="#/z/${k + 1}">${star(k + 1)}<span class="tt"><b>${p.title}${k === nx ? ' <span style="font-size:13px;color:var(--gold);border:1px solid var(--line);border-radius:999px;padding:0 8px">التالي</span>' : ''}</b><small>${p.sub} · ${hourLabel(ZAH_HOURS[k])}</small></span><span class="chk">${I.check}</span></a></li>`).join('')}</ol>
+      <p class="foot">${ZDATA.source}</p>`;
+    $('#gear').addEventListener('click', openSheet);
+    app.querySelectorAll('.index a').forEach(a => a.addEventListener('click', () => { goMark = true; }));
+    // reminder state: offer to turn the part reminders on
+    const box = $('#zRem');
+    const paint = on => { if (!box.isConnected) return; box.innerHTML = on
+      ? '<p class="sub" style="margin:0">🔔 تذكير الأقسام مفعّل على هذا الجهاز.</p>'
+      : '<button class="btn ghost block" id="zRemBtn">فعّل تذكير الأقسام</button>';
+      const b = $('#zRemBtn'); if (b) b.addEventListener('click', enableZahReminders); };
+    paint(!!S.push && !!S.prefs.nZah);
+  }
+  function zahFinishPart(i) {
+    const go = () => {
+      const z = zahState();
+      if (!z.done.includes(i)) z.done.push(i);
+      z.done.sort((x, y) => x - y);
+      if (z.mark && z.mark.page === i) z.mark = null;
+      delete z.scroll[i]; delete z.ayah[i];
+      z.days = z.days || {}; z.days[z.day] = z.done.length;
+      Object.keys(z.days).sort().slice(0, -400).forEach(k => delete z.days[k]);
+      S.zlast = i;
+      stopAudio(); save(true); syncSWState(); clearBadge(); reportProgress();
+      location.hash = '#/zdone';
+    };
+    const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 700;
+    if (atEnd) go(); else confirmSheet('لم تصل إلى آخر القسم', 'هل أتممت قراءة هذا القسم كاملاً؟', 'نعم، أنجزت', go);
+  }
+  function renderZDone() {
+    pageIdx = -1; releaseWake();
+    const z = zahState(), nx = zahNext(), i = Number.isInteger(S.zlast) ? S.zlast : 0;
+    const now = new Date().getHours();
+    app.innerHTML = `<article class="card finish result" style="margin-top:36px">
+        <img src="icons/logo-mark.png" alt="" width="104" height="104">
+        <h3 class="goldtxt">${nx < 0 ? 'أتممت الزهراوين اليوم' : 'أحسنت — تم القسم ' + ORD[i]}</h3>
+        <div class="dur">${z.done.length} / 7</div>
+        ${zahChips(z)}
+        <p style="font-size:18px;color:var(--ink2);margin:12px 0 18px">${nx < 0 ? 'تقبّل الله منك. يبدأ ورد جديد غداً.' : `القسم ${ORD[nx]} موعده ${hourLabel(ZAH_HOURS[nx])}${ZAH_HOURS[nx] <= now ? ' (حان وقته)' : ''}.`}</p>
+        ${nx < 0 ? '' : `<a class="btn gold block" href="#/z/${nx + 1}">اقرأ القسم ${ORD[nx]} الآن</a>`}
+        <a class="btn ${nx < 0 ? 'gold' : 'ghost'} block" style="margin-top:10px" href="#/">العودة إلى الرئيسية</a>
+      </article>`;
+  }
+
   function renderPage(i) {
-    const P = DATA.pages, p = P[i];
+    const zah = book === 'zah';
+    const P = pagesOf(), p = P[i];
     const keepPlaying = autoStart; autoStart = false;
     if (pageIdx !== i) { if (!keepPlaying) audio.pause(); qi = -1; rep = 0; }
     pageIdx = i;
-    ensureSession(i).page = i; save();
+    const t = zah ? zahState() : ensureSession(i);
+    t.page = i; S.last = book; save();
     const listen = S.prefs.mode === 'listen';
     Q = buildQueue(p);
-    const done = new Set(S.session.done);
+    const isDone = k => (zah ? t.done.includes(k) : t.done.includes(P[k].id));
+    const mk = t.mark && t.mark.page === i ? t.mark.q : -1;
     let body, qk = 0;
     if (p.kind === 'dhikr') {
       body = `<article class="card">
@@ -610,27 +797,36 @@
         const whole = pt.from === 1 && pt.to === pt.total;
         const sub = pt.label || (whole ? ayahWord(pt.ayahs.length) : (pt.from === pt.to ? 'الآية ' + pt.from : 'الآيات ' + pt.from + ' – ' + pt.to));
         const lbl = pt.label ? 'color:var(--gold);font-size:18px;' : '';
-        let h = k === 0
-          ? `<div class="surah-head">${frame}<b class="goldtxt">سورة ${pt.sname}</b></div><p class="part-sub" style="${lbl}">${sub}</p>`
+        const newSurah = k === 0 || p.parts[k - 1].s !== pt.s;
+        let h = newSurah
+          ? `${k ? '<div style="height:18px"></div>' : ''}<div class="surah-head">${frame}<b class="goldtxt">سورة ${pt.sname}</b></div><p class="part-sub" style="${lbl}">${sub}</p>`
           : `<div class="sep-orn" aria-hidden="true"><i></i><b></b><i></i></div><p class="part-sub" style="margin-top:0;${lbl}">${sub}</p>`;
-        if (pt.basmala) h += `<p class="basmala" data-q="${qk++}">${DATA.basmala}</p>`;
-        h += '<p class="mushaf">' + pt.ayahs.map(([n, t]) => `<span class="ayah" data-q="${qk++}">${t}&nbsp;<span class="an">۝${arDigits(n)}</span></span>`).join(' ') + '</p>';
+        if (pt.basmala) { h += `<p class="basmala${qk === mk ? ' mark' : ''}" data-q="${qk}">${(zah ? ZDATA : DATA).basmala}</p>`; qk++; }
+        h += '<p class="mushaf">' + pt.ayahs.map(([n, tx]) => { const q = qk++; return `<span class="ayah${q === mk ? ' mark' : ''}" data-q="${q}" data-n="${n}" data-s="${pt.sname}">${tx}&nbsp;<span class="an">۝${arDigits(n)}</span></span>`; }).join(' ') + '</p>';
         return h;
       }).join('') + '</article>';
     }
     const isLast = i === P.length - 1;
-    const hint = i === 0 && !S.session.scroll[0] ? `<p class="swipe-hint">${I.swipe} اسحب الصفحة يميناً أو يساراً للتقليب</p>` : '';
+    const hint = !zah && i === 0 && !t.scroll[0] ? `<p class="swipe-hint">${I.swipe} اسحب الصفحة يميناً أو يساراً للتقليب</p>` : '';
+    const mainBtn = zah
+      ? (isDone(i) ? (isLast ? 'الأقسام ' + I.check : 'التالي ' + I.next) : 'أنجزت ' + I.check)
+      : (isLast ? 'إتمام الرقية ' + I.check : 'التالي ' + I.next);
     app.innerHTML = `
       <div class="reader${listen ? ' listen' : ''}">
         <div class="topbar">
           <div class="row">
             <a class="icon-btn" href="#/" aria-label="الرئيسية">${I.home}</a>
-            <div class="ttl"><b>${p.title}</b>${timerChip(false)}</div>
+            <div class="ttl"><b>${p.title}</b>${zah ? `<small>${p.sub}</small>` : timerChip(false)}</div>
             <button class="icon-btn" id="modeBtn" aria-label="${listen ? 'التبديل إلى القراءة' : 'التبديل إلى الاستماع'}">${listen ? I.book : I.head}</button>
             <button class="icon-btn" id="gear" aria-label="الإعدادات">${I.gear}</button>
           </div>
           <div class="bar"><i style="width:${(i + 1) / P.length * 100}%"></i></div>
-          <nav class="dots" aria-label="الصفحات">${P.map((q, k) => `<a href="#/p/${k + 1}" class="${k === i ? 'on' : done.has(q.id) ? 'ok' : ''}" aria-label="${q.short}"></a>`).join('')}</nav>
+          <div class="tools">
+            <button class="tool" id="zIn" aria-label="تكبير الخط">أ+</button>
+            <button class="tool" id="zOut" aria-label="تصغير الخط">أ−</button>
+            <nav class="dots" aria-label="الصفحات">${P.map((q, k) => `<a href="${base()}${k + 1}" class="${k === i ? 'on' : isDone(k) ? 'ok' : ''}" aria-label="${q.short}"></a>`).join('')}</nav>
+            <button class="tool${t.mark ? ' on' : ''}" id="markBtn" aria-label="الذهاب إلى علامة التوقف">${I.mark}</button>
+          </div>
         </div>
         <main id="stage" class="stage${listen ? ' listen' : ''}${enterDir ? ' in-' + enterDir : ''}">${body}${hint}</main>
         ${listen && Q.length ? `<div class="player">
@@ -646,16 +842,23 @@
         <nav class="pager">
           <button class="btn ghost" id="prevBtn"${i === 0 ? ' disabled style="opacity:.45"' : ''}>${I.prev} السابق</button>
           <span class="pg">${i + 1} من ${P.length}</span>
-          <button class="btn gold" id="nextBtn">${isLast ? 'إتمام الرقية ' + I.check : 'التالي ' + I.next}</button>
+          <button class="btn gold" id="nextBtn">${mainBtn}</button>
         </nav>
       </div>`;
     enterDir = '';
 
     const stage = $('#stage');
     attachSwipe(stage);
-    $('#nextBtn').addEventListener('click', () => { if (isLast) tryFinish(); else turn('next'); });
+    fitText();
+    $('#nextBtn').addEventListener('click', () => {
+      if (zah) { if (!isDone(i)) zahFinishPart(i); else if (isLast) location.hash = '#/z'; else turn('next'); }
+      else if (isLast) tryFinish(); else turn('next');
+    });
     $('#prevBtn').addEventListener('click', () => turn('prev'));
     $('#gear').addEventListener('click', openSheet);
+    $('#zIn').addEventListener('click', () => setZoom(S.prefs.fs + 0.1));
+    $('#zOut').addEventListener('click', () => setZoom(S.prefs.fs - 0.1));
+    $('#markBtn').addEventListener('click', gotoMark);
     $('#modeBtn').addEventListener('click', () => { S.prefs.mode = listen ? 'read' : 'listen'; save(); audio.pause(); saveScroll(); renderPage(i); restoreScroll(i); });
     if (listen && Q.length) {
       $('#pPlay').addEventListener('click', toggle);
@@ -666,15 +869,22 @@
       ui();
       if (keepPlaying) playAt(0);
       else {
-        const saved = S.session.ayah[i];
+        const saved = t.ayah[i];
         if (Number.isInteger(saved) && saved >= 0) highlight(saved, false);
       }
+    } else if (Q.length) {
+      // reading: a tap on an ayah puts the stop mark there (a second tap removes it)
+      stage.addEventListener('click', e => {
+        if (String(window.getSelection && window.getSelection()).length) return;   // the tap ended a text selection
+        const el = e.target.closest('[data-q]'); if (el) setMark(i, +el.dataset.q);
+      });
+      if (!S.hintMark) { S.hintMark = 1; save(); setTimeout(() => toast('اضغط على أي آية لوضع علامة التوقف عندها'), 900); }
     }
     requestWake();
     updateTimer();
   }
   function restoreScroll(i) {
-    const y = (S.session && S.session.scroll[i]) || 0;
+    const y = (rstate() && rstate().scroll[i]) || 0;
     const go = () => window.scrollTo(0, y);
     go();
     if (y && document.fonts && document.fonts.ready) document.fonts.ready.then(() => requestAnimationFrame(go));
@@ -718,9 +928,9 @@
   function closeSheet() { $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true; }
   function initSheet() {
     $('#reciterSel').innerHTML = RECITERS.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
-    $('#fsRange').addEventListener('input', e => { S.prefs.fs = +e.target.value; applyPrefs(); save(); });
+    $('#fsRange').addEventListener('input', e => { S.prefs.fs = +e.target.value; applyPrefs(); fitText(); save(); });
     document.querySelectorAll('[data-fs]').forEach(b => b.addEventListener('click', () => {
-      S.prefs.fs = Math.min(1.8, Math.max(0.8, +(S.prefs.fs + (b.dataset.fs === '+' ? 0.1 : -0.1)).toFixed(2))); applyPrefs(); save(); syncSheet();
+      S.prefs.fs = Math.min(1.8, Math.max(0.7, +(S.prefs.fs + (b.dataset.fs === '+' ? 0.1 : -0.1)).toFixed(2))); applyPrefs(); fitText(); save(); syncSheet();
     }));
     document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => { S.prefs.theme = b.dataset.theme; applyPrefs(); save(); syncSheet(); }));
     document.querySelectorAll('#repeatSeg button').forEach(b => b.addEventListener('click', () => { S.prefs.repeat = +b.dataset.rep; save(); syncSheet(); ui(); }));
@@ -740,16 +950,29 @@
   function route() {
     if (!DATA) return;
     const h = location.hash || '#/';
-    const m = h.match(/^#\/p\/(\d+)/);
-    if (m) {
-      const i = Math.min(Math.max(+m[1] - 1, 0), DATA.pages.length - 1);
-      const dir = enterDir;
+    const m = h.match(/^#\/p\/(\d+)/), z = h.match(/^#\/z\/(\d+)/);
+    if ((z || h === '#/z' || h === '#/zdone') && !ZDATA) {            // الزهراوان text is loaded on first use
+      app.innerHTML = '<div class="splash"><img src="icons/logo-mark.png" alt="" width="120" height="120"><b class="goldtxt">الزهراوان</b></div>';
+      loadZ().then(route).catch(() => { app.innerHTML = '<p class="note" style="margin-top:40vh">تعذّر تحميل النص. تحقّق من الاتصال ثم أعد المحاولة.</p><p style="text-align:center"><a class="btn ghost" href="#/">الرئيسية</a></p>'; });
+      return;
+    }
+    if (m || z) {
+      const nb = z ? 'zah' : 'ruq';
+      if (nb !== book) { saveScroll(); stopAudio(); pageIdx = -1; book = nb; }
+      const i = Math.min(Math.max(+(m || z)[1] - 1, 0), pagesOf().length - 1);
+      const dir = enterDir, gm = goMark; goMark = false;
       renderPage(i);
-      if (dir === 'next' && !(S.session.scroll[i] > 0)) window.scrollTo(0, 0); else restoreScroll(i);
+      const t = rstate();
+      if (gm && t.mark && t.mark.page === i && scrollToMark()) { /* at the stop mark */ }
+      else if (dir === 'next' && !(t.scroll[i] > 0)) window.scrollTo(0, 0); else restoreScroll(i);
     } else if (h === '#/start') {
-      if (S.session) history.replaceState(null, '', '#/p/' + (S.session.page + 1)); else { ensureSession(0); history.replaceState(null, '', '#/p/1'); }
+      book = 'ruq'; goMark = true;
+      const s0 = S.session; if (!s0) ensureSession(0);
+      history.replaceState(null, '', '#/p/' + (s0 ? (s0.mark ? s0.mark.page : s0.page) + 1 : 1));
       route();
     } else if (h === '#/done') renderDone();
+    else if (h === '#/z') { renderZah(); window.scrollTo(0, 0); }
+    else if (h === '#/zdone') { renderZDone(); window.scrollTo(0, 0); }
     else { renderHome(); window.scrollTo(0, 0); }
   }
   window.addEventListener('hashchange', route);
@@ -765,9 +988,10 @@
   document.addEventListener('visibilitychange', () => {
     lastTick = Date.now();
     if (document.visibilityState === 'hidden') { saveScroll(); save(true); }
-    else { requestWake(); clearBadge(); if (onHome()) renderHome(); }
+    else { requestWake(); clearBadge(); if (onHome()) renderHome(); else if (location.hash === '#/z' && ZDATA) renderZah(); }
   });
   window.addEventListener('pagehide', () => { saveScroll(); save(true); });
+  window.addEventListener('resize', fitText);
 
   /* ---------- boot ---------- */
   applyPrefs();
@@ -778,8 +1002,13 @@
     remapSession(DATA.pages.map(p => p.id));
     if (S.session && S.session.page >= DATA.pages.length) S.session.page = 0;
     const h = location.hash;
-    if ((!h || h === '#/' || h === '#') && S.session) history.replaceState(null, '', '#/p/' + (S.session.page + 1));   // resume where you stopped
+    if (!h || h === '#/' || h === '#') {                // resume where you stopped, in the text that was open last
+      const z = S.zah && S.zah.day === dayKey() ? S.zah : null, s0 = S.session;
+      if (S.last === 'zah' && z && !z.done.includes(z.page) && (z.mark || z.scroll[z.page] > 0)) { goMark = true; history.replaceState(null, '', '#/z/' + ((z.mark ? z.mark.page : z.page) + 1)); }
+      else if (s0) { goMark = true; history.replaceState(null, '', '#/p/' + ((s0.mark ? s0.mark.page : s0.page) + 1)); }
+    }
     route();
+    loadZ().then(() => { if (onHome()) renderHome(); }).catch(() => {});
     if (isIOS && !standalone() && !S.installSeen) { S.installSeen = Date.now(); save(); setTimeout(iosInstallSheet, 900); }
   }).catch(() => { app.innerHTML = '<p class="note" style="margin-top:40vh">تعذّر تحميل المحتوى. أعد تحميل الصفحة.</p>'; });
 
@@ -789,6 +1018,7 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => {   // a new version took over → show it once
       if (hadController && !reloaded) { reloaded = true; saveScroll(); save(true); location.reload(); }
     });
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.go) { goMark = true; location.hash = e.data.go; } });   // a tapped notification
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
 })();

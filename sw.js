@@ -1,9 +1,9 @@
 /* تحصين — offline cache. Pages, code and texts: network first (so updates show at once), cache when offline.
    Fonts and icons: cache first. Audio streams from the network and is never cached here. */
-const CACHE = 'tahseen-v7';
+const CACHE = 'tahseen-v8';
 const STATE = 'tahseen-state';   // written by the app: time of the last counted reading
 const ASSETS = [
-  './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'data/push.json', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'data/zahrawayn.json', 'data/push.json', 'manifest.webmanifest',
   'fonts/UthmanicHafs-v-3.0.ttf', 'fonts/amiri-700.woff2', 'fonts/amiri-latin-700.woff2',
   'fonts/ruqaa-700.woff2', 'fonts/ruqaa-latin-700.woff2',
   'icons/logo-mark.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'
@@ -43,30 +43,47 @@ function ago(ms) {
   return 'منذ ' + plural(d, 'يوم', 'يومين', 'أيام', 'يوماً');
 }
 const readState = () => caches.open(STATE).then(c => c.match('state.json')).then(r => r ? r.json() : {}).catch(() => ({}));
+const ORD = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع'];
+const dayKey = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
+const setBadge = () => { try { if (self.navigator.setAppBadge) self.navigator.setAppBadge(1).catch(() => {}); } catch (err) { /* unsupported */ } };
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = {}; }
   e.waitUntil(readState().then(st => {
+    const opts = { icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', lang: 'ar', dir: 'rtl', renotify: true };
+    if (d.kind === 'zah') {
+      // الزهراوان: name the next part that is still unread today (the app keeps today's progress in the state cache)
+      const done = st.zah && st.zah.day === dayKey() ? st.zah.done || [] : [];
+      let k = 0; while (k < 7 && done.includes(k)) k++;
+      if (k >= 7) return self.registration.showNotification('الزهراوان', Object.assign(opts, { body: 'أتممت أقسام اليوم السبعة — تقبّل الله منك.', tag: 'tahseen-zah', data: { url: './#/z' } }));
+      setBadge();
+      const range = st.zparts && st.zparts[k] ? st.zparts[k] + '. ' : '';
+      const left = 7 - done.length;
+      return self.registration.showNotification('الزهراوان · القسم ' + ORD[k], Object.assign(opts, {
+        body: range + (left > 1 ? 'بقي ' + left + ' أقسام اليوم. ' : 'هذا آخر أقسام اليوم. ') + 'اضغط للقراءة.',
+        tag: 'tahseen-zah', data: { url: './#/z/' + (k + 1) }
+      }));
+    }
     const last = st.lastRead || 0, since = Date.now() - last;
     let body;
     if (!last) body = 'لم تُسجَّل قراءة محتسبة بعد. اضغط لبدء الرقية.';
     else if (since < 6 * 3600 * 1000) body = 'آخر قراءة محتسبة ' + ago(since) + ' — بارك الله فيك.';
     else body = 'آخر قراءة محتسبة ' + ago(since) + '. اضغط لبدء الرقية.';
     // a dot on the app icon while a reading is due (cleared when the app is opened)
-    try { if (d.kind !== 'test' && (!last || since >= 6 * 3600 * 1000) && self.navigator.setAppBadge) self.navigator.setAppBadge(1).catch(() => {}); } catch (err) { /* unsupported */ }
-    return self.registration.showNotification(d.title || 'هل قرأت التحصين؟', {
-      body: d.body || body, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
-      tag: 'tahseen-remind', renotify: true, lang: 'ar', dir: 'rtl', data: { url: d.url || './' }
-    });
+    if (d.kind !== 'test' && (!last || since >= 6 * 3600 * 1000)) setBadge();
+    return self.registration.showNotification(d.title || 'هل قرأت التحصين؟', Object.assign(opts, { body: d.body || body, tag: 'tahseen-remind', data: { url: d.url || './' } }));
   }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   try { if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(() => {}); } catch (err) { /* unsupported */ }
-  const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  const rel = (e.notification.data && e.notification.data.url) || './';
+  const url = new URL(rel, self.registration.scope).href, hash = new URL(url).hash;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const w = list.find(c => c.url.startsWith(self.registration.scope));
-    return w ? w.focus() : self.clients.openWindow(url);
+    if (!w) return self.clients.openWindow(url);
+    if (hash) w.postMessage({ go: hash });          // the open app goes to the part named in the notification
+    return w.focus();
   }));
 });
 // the browser renewed the subscription: subscribe again with the server's key and tell the server

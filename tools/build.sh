@@ -10,7 +10,7 @@ mkdir -p "$ROOT/fonts" "$ROOT/icons" "$ROOT/data"
 # Quran text: KFGQPC Hafs v3.0, then cross-check against QuranEnc and Tanzil
 node "$ROOT/tools/extract.mjs" quran.ws-text-0.1.0/package "$TMP/sel_hafs.json"
 python3 "$ROOT/tools/verify.py" "$TMP/sel_hafs.json" quran-json-3.1.2/package/dist/quran.json quran-0.0.9/package/data/qurandb
-python3 "$ROOT/tools/build_data.py" "$TMP/sel_hafs.json" "$ROOT/data/ruqyah.json"
+python3 "$ROOT/tools/build_data.py" "$TMP/sel_hafs.json" "$ROOT/data/ruqyah.json" "$ROOT/data/zahrawayn.json"
 # Quran font (King Fahd Complex) — copied unmodified, checksum verified
 cp quran.ws-text-0.1.0/package/data/UthmanicHafs-v-3.0.ttf "$ROOT/fonts/"
 echo "5c47602425fb4190327ab9e1a2e8ed2f53dceaf595d8ccc29ac32b8b209ad398  $ROOT/fonts/UthmanicHafs-v-3.0.ttf" | sha256sum -c -

@@ -9,6 +9,8 @@ const sel = [
   { key: "kursi", s: 2, from: 255, to: 255 },
   { key: "baqarah1", s: 2, from: 1, to: 5 },
   { key: "baqarah2", s: 2, from: 285, to: 286 },
+  // الزهراوان: full surahs, split into daily parts by tools/build_data.py
+  { key: "z_baqarah", s: 2 }, { key: "z_imran", s: 3 },
   { key: "zalzalah", s: 99 }, { key: "haqqah", s: 69 }, { key: "dukhan", s: 44 }, { key: "saffat", s: 37 }, { key: "anfal", s: 8 },
 ];
 const res = {};

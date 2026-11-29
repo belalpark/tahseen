@@ -6,9 +6,10 @@ compatibility_date = "2025-10-01"
 workers_dev = true
 preview_urls = false
 
-# «هل قرأت التحصين؟» at 05:13, 11:13, 17:13, 23:13 Riyadh time (cron is UTC)
+# Every hour: the worker decides per device, by the device's own time zone, whether a reminder is due
+# (الرقية at 05/11/17/23, الزهراوان at 08/10/12/14/16/18/20).
 [triggers]
-crons = ["13 2,8,14,20 * * *"]
+crons = ["0 * * * *"]
 
 [[durable_objects.bindings]]
 name = "STORE"

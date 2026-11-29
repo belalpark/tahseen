@@ -23,3 +23,43 @@ doc={"basmala":basmala,"pages":pages,
  "source":"نص القرآن: مصحف المدينة برواية حفص (مجمع الملك فهد لطباعة المصحف الشريف، الإصدار 3.0) عبر مجموعة بيانات quran-text (CC BY 4.0)، ومطابَق آيةً آية مع نص موسوعة القرآن الكريم (QuranEnc) ونص Tanzil."}
 open(sys.argv[2],'w').write(json.dumps(doc,ensure_ascii=False,separators=(',',':')))
 print(sum(len(a['ayahs']) for p in pages if p['kind']=='quran' for a in p['parts']), 'ayahs;', len(pages),'pages')
+
+# ---- الزهراوان (البقرة وآل عمران): 7 daily parts, each starting at a quarter-hizb mark (۞) or at the start of a surah ----
+PARTS = 7
+names.update({3: 'آل عمران'})
+seq = [(H[k]['surah'], a['n'], a['t']) for k in ('z_baqarah', 'z_imran') for a in H[k]['ayahs']]
+cuts = [i for i, (s_, n_, t_) in enumerate(seq) if i == 0 or n_ == 1 or t_.startswith('۞')]   # allowed starts
+size = [len(t_) for _, _, t_ in seq]
+pre = [0]
+for x in size: pre.append(pre[-1] + x)
+target = pre[-1] / PARTS
+ends = cuts[1:] + [len(seq)]
+# dynamic programming: choose PARTS-1 cuts minimising the squared deviation from equal length
+INF = float('inf'); best = {(0, 0): (0, None)}
+for k in range(1, PARTS + 1):
+    for j, e in enumerate(ends):
+        cand = (INF, None)
+        for i, c in enumerate([0] + ends[:j]):
+            prev = best.get((k - 1, c))
+            if prev is None: continue
+            cost = prev[0] + (pre[e] - pre[c] - target) ** 2
+            if cost < cand[0]: cand = (cost, c)
+        if cand[1] is not None: best[(k, e)] = cand
+bounds = [len(seq)]
+for k in range(PARTS, 0, -1): bounds.append(best[(k, bounds[-1])][1])
+bounds.reverse()
+ordn = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن']
+zparts = []
+for k in range(PARTS):
+    chunk = seq[bounds[k]:bounds[k + 1]]; secs = []
+    for s_, n_, t_ in chunk:
+        if not secs or secs[-1]['s'] != s_:
+            key = 'z_baqarah' if s_ == 2 else 'z_imran'
+            secs.append({"s": s_, "sname": names[s_], "from": n_, "to": n_, "total": H[key]['count'], "basmala": n_ == 1, "ayahs": []})
+        secs[-1]['to'] = n_; secs[-1]['ayahs'].append([n_, t_])
+    rng = ' · '.join(f"{x['sname']} {x['from']} – {x['to']}" for x in secs)
+    zparts.append({"id": f"z{k + 1}", "kind": "quran", "title": f"القسم {ordn[k]}", "short": f"القسم {ordn[k]}", "sub": rng, "parts": secs})
+    print(f"part {k + 1}: {rng}  ({len(chunk)} ayahs, {sum(len(t_) for _, _, t_ in chunk)} chars)")
+assert sum(len(x['ayahs']) for p in zparts for x in p['parts']) == 486
+zdoc = {"basmala": basmala, "pages": zparts, "source": doc["source"]}
+open(sys.argv[3], 'w').write(json.dumps(zdoc, ensure_ascii=False, separators=(',', ':')))

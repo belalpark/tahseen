@@ -289,3 +289,42 @@ select{font:700 16px "Amiri";color:var(--ink);background:var(--card2);border:1.5
 .result{text-align:center}
 .result .dur{font:700 40px/1.2 "Amiri";color:var(--gold);direction:ltr;margin:4px 0}
 .result.bad .dur{color:#e8a36a}
+
+/* ===== 1.5: mushaf-like text, text-size tools, stop mark, الزهراوان ===== */
+/* the sticky top bar already keeps clear of the status bar: no second safe-area gap above it */
+.reader{margin-top:calc(-1 * (var(--safe-t) + 12px))}
+.stage{margin:0 -7px}
+.reader .card{padding:22px 13px 22px}
+.reader .card::after{inset:6px;border-radius:21px}
+/* continuous justified text as in the mushaf: more words to the line, no stretched gaps */
+.mushaf{font-size:calc(22px*var(--fs));line-height:2.05;word-spacing:0;margin:0}
+.basmala{font-size:calc(24px*var(--fs));line-height:2}
+.stage.loose .mushaf{text-align:center}
+.ayah{cursor:pointer}
+.topbar .ttl small{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (min-width:700px){
+  .stage{margin:0}
+  .reader .card{padding:30px 34px 28px}
+  .mushaf{font-size:calc(28px*var(--fs))}
+  .basmala{font-size:calc(30px*var(--fs))}
+}
+/* text-size buttons and stop mark, beside the page dots */
+.tools{display:flex;align-items:center;gap:7px;margin-top:8px}
+.tools .dots{flex:1;margin-top:0}
+.tool{height:34px;min-width:40px;padding:2px 8px 0;border-radius:11px;border:1.5px solid var(--line);background:color-mix(in srgb,var(--card) 70%,transparent);
+  font:700 16px/1 "Amiri";color:var(--gold);display:grid;place-items:center}
+.tool svg{width:16px;height:18px;fill:none;stroke:var(--gold);stroke-width:2;stroke-linejoin:round}
+.tool.on svg{fill:var(--gold)}
+.mark{background:var(--hl);box-shadow:0 0 0 1px var(--hl-line) inset}
+.ayah.mark::before{content:"";display:inline-block;width:.4em;height:.62em;margin-inline-end:.2em;background:var(--gold);
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 70%,0 100%);vertical-align:.12em}
+/* الزهراوان */
+.sec{margin:20px 4px 10px;font:700 19px "Amiri";color:var(--gold)}
+.zchips{display:flex;gap:6px;margin-top:12px}
+.zchips i{flex:1;height:34px;border-radius:10px;display:grid;place-items:center;font:700 16px/1 "Amiri";font-style:normal;padding-top:3px;
+  border:1.5px solid var(--line);color:var(--muted)}
+.zchips i.ok{background:var(--gold);border-color:var(--gold);color:#10261a}
+.zchips i.nx{border-color:var(--gold);color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+html[data-theme="light"] .zchips i.ok{color:#fff}
+.finish .zchips{max-width:340px;margin:10px auto 0}
+.row2 .btn{font-size:18px;padding:13px 10px}
