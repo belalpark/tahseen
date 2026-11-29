@@ -14,7 +14,7 @@
     { id: 'Husary_128kbps', name: 'محمود خليل الحصري' },
     { id: 'Minshawy_Murattal_128kbps', name: 'محمد صديق المنشاوي' }
   ];
-  const VERSION = '1.5';
+  const VERSION = '1.6';
   const SITE = 'https://belalpark.github.io/tahseen/';
   const AUDIO_BASE = 'https://everyayah.com/data/';
   const MIN_SESSION_MS = 4 * 60 * 1000;      // a reading shorter than this is not counted
@@ -39,17 +39,64 @@
   /* ---------- state (localStorage) ---------- */
   const KEY = 'tahseen.v2', OLD_KEY = 'tahseen.v1';
   const DEF = { fs: 1, theme: 'dark', mode: 'read', reciter: RECITERS[0].id, repeat: 1, auto: true, wake: true, nRuq: true, nZah: false };
-  let S = { prefs: Object.assign({}, DEF), session: null, history: {}, lastRead: 0, total: 0, installSeen: 0, lastResult: null };
+  const fresh = () => ({ prefs: Object.assign({}, DEF), session: null, history: {}, lastRead: 0, total: 0, installSeen: 0, lastResult: null });
+  // Saved state can be old, half-written or damaged: keep what is valid and drop the rest, so the app always opens.
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  const num = (v, d) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : d);
+  const validMark = (m, max) => (isObj(m) && isInt(m.page, 0, max) && isInt(m.q, 0, 1e5) ? { page: m.page, q: m.q, label: typeof m.label === 'string' ? m.label : '' } : null);
+  function sanitize(j) {
+    const o = Object.assign(fresh(), isObj(j) ? j : {});
+    const p = o.prefs = Object.assign({}, DEF, isObj(o.prefs) ? o.prefs : {});
+    p.fs = typeof p.fs === 'number' && isFinite(p.fs) ? Math.min(1.8, Math.max(0.7, p.fs)) : 1;
+    if (p.theme !== 'light' && p.theme !== 'dark') p.theme = DEF.theme;
+    if (p.mode !== 'read' && p.mode !== 'listen') p.mode = 'read';
+    if (![1, 3, 7].includes(p.repeat)) p.repeat = 1;
+    if (!RECITERS.some(r => r.id === p.reciter)) p.reciter = RECITERS[0].id;
+    ['auto', 'wake', 'nRuq', 'nZah'].forEach(k => { if (typeof p[k] !== 'boolean') p[k] = DEF[k]; });
+    const s = o.session;
+    if (!isObj(s) || !isInt(s.page, 0, 50)) o.session = null;
+    else {
+      s.started = num(s.started, Date.now()); s.activeMs = num(s.activeMs, 0);
+      if (!isObj(s.scroll)) s.scroll = {}; if (!isObj(s.ayah)) s.ayah = {};
+      s.done = Array.isArray(s.done) ? [...new Set(s.done.filter(x => typeof x === 'string'))] : [];
+      if (s.order !== undefined && !(Array.isArray(s.order) && s.order.every(x => typeof x === 'string'))) delete s.order;
+      s.mark = validMark(s.mark, 50);
+    }
+    const h = {}; let total = 0;
+    if (isObj(o.history)) Object.keys(o.history).forEach(k => {
+      const v = o.history[k];
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && isObj(v) && isInt(v.count, 1, 1e6)) { h[k] = { count: v.count, ms: num(v.ms, 0) }; total += v.count; }
+    });
+    o.history = h; o.total = total;                      // the total is always the sum of the daily counts
+    o.lastRead = num(o.lastRead, 0); o.installSeen = num(o.installSeen, 0);
+    if (!isObj(o.lastResult)) o.lastResult = null;
+    if (!(isObj(o.push) && typeof o.push.ok === 'string')) delete o.push;
+    const z = o.zah;
+    if (!isObj(z) || typeof z.day !== 'string') delete o.zah;
+    else {
+      z.done = Array.isArray(z.done) ? [...new Set(z.done.filter(x => isInt(x, 0, 6)))].sort((a, b) => a - b) : [];
+      if (!isInt(z.page, 0, 6)) z.page = 0;
+      if (!isObj(z.scroll)) z.scroll = {}; if (!isObj(z.ayah)) z.ayah = {};
+      z.mark = validMark(z.mark, 6);
+      const d = {}; if (isObj(z.days)) Object.keys(z.days).forEach(k => { if (isInt(z.days[k], 1, 7)) d[k] = z.days[k]; });
+      z.days = d;
+    }
+    if (!(Array.isArray(o.zparts) && o.zparts.every(x => typeof x === 'string'))) delete o.zparts;
+    if (!isInt(o.zlast, 0, 6)) delete o.zlast;
+    if (o.last !== 'ruq' && o.last !== 'zah') delete o.last;
+    return o;
+  }
+  let S = fresh();
   try {
     const j = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (j) S = Object.assign({}, S, j, { prefs: Object.assign({}, DEF, j.prefs || {}) });
+    if (j) S = sanitize(j);
     else {
       const o = JSON.parse(localStorage.getItem(OLD_KEY) || 'null');
-      if (o && o.prefs) S.prefs = Object.assign({}, DEF, o.prefs);
+      if (o && o.prefs) S = sanitize({ prefs: o.prefs });
       localStorage.removeItem(OLD_KEY);
     }
-  } catch (e) { /* storage unavailable */ }
-  if (!RECITERS.some(r => r.id === S.prefs.reciter)) S.prefs.reciter = RECITERS[0].id;
+  } catch (e) { /* storage unavailable or unreadable: start clean */ }
   const hadOldSetup = !!S.pushSetup; delete S.pushSetup;   // key pair of the old setup page: no longer used anywhere
   let saveT;
   const writeNow = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } };
@@ -117,10 +164,18 @@
 
   /* ---------- toast ---------- */
   let toastT;
-  function toast(msg) {
+  function toast(msg, act, fn) {
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
-    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3400);
+    if (act) {                                            // e.g. «تراجع» after a tap that moved the stop mark
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'toast-act'; b.textContent = act;
+      b.addEventListener('click', () => { t.hidden = true; fn(); });
+      t.appendChild(b);
+    }
+    clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, act ? 6000 : 3400);
   }
+  // leave the current view without keeping it in the back history (page turns, finishing)
+  const go = (h, replace) => { if (replace) location.replace(h); else location.hash = h; };
+  const inReader = () => /^#\/[pz]\/\d+/.test(location.hash);
 
   /* ---------- session & timer ---------- */
   function ensureSession(i) {
@@ -140,6 +195,11 @@
       if (s.mark) { const m = to(s.mark.page); if (m >= 0) s.mark.page = m; else s.mark = null; }
     }
     s.order = ids; save();
+  }
+  // a reader page opened and left at once (a stray tap, «رجوع» after finishing) is not a reading in progress
+  function dropEmptySession() {
+    const x = S.session;
+    if (x && x.activeMs < 3000 && !x.done.length && !x.mark) { S.session = null; save(); }
   }
   const markDone = id => { const s = S.session; if (s && !s.done.includes(id)) { s.done.push(id); save(); } };
   function saveScroll() {
@@ -165,7 +225,7 @@
   function finish() {
     const s = S.session;
     if (pageIdx >= 0 && DATA) markDone(DATA.pages[pageIdx].id);
-    if (!s) { location.hash = '#/'; return; }
+    if (!s) { if (location.hash !== '#/done') go('#/', true); return; }   // already finished (double tap): stay on the result
     const ms = s.activeMs, ok = ms >= MIN_SESSION_MS;
     if (ok) {
       const k = dayKey(), h = S.history[k] || { count: 0, ms: 0 };
@@ -177,11 +237,12 @@
     S.lastResult = { ok, ms, at: Date.now() };
     S.session = null;
     stopAudio(); save(true); syncSWState(); clearBadge();
-    location.hash = '#/done';
+    go('#/done', true);                                   // «رجوع» after finishing leaves the reader instead of reopening the last page
   }
   // «إتمام الرقية»: a session under 4 minutes is not counted — ask before throwing it away
   function tryFinish() {
     const s = S.session;
+    if (!inReader()) return;
     if (!s || s.activeMs >= MIN_SESSION_MS) return finish();
     openModal(`<div class="sheet-grip"></div><h2>لم تكتمل 4 دقائق</h2>
       <p class="note" style="font-size:17px">مدة الجلسة <b dir="ltr">${fmtDur(s.activeMs)}</b>، ولا تُحتسب القراءة إلا إذا تجاوزت 4 دقائق. بقي <b dir="ltr">${fmtDur(MIN_SESSION_MS - s.activeMs)}</b>.</p>
@@ -309,9 +370,19 @@
     S.push = { ok: sub.endpoint, at: Date.now(), v: 2 }; save(true);
   }
   // tell the server what changed (which reminders, or today's progress in الزهراوان)
-  async function reportProgress() {
-    if (!S.push || !PUSH) return;
-    try { const sub = await currentSub(); if (sub) await register(sub); } catch (e) { /* retried on the next daily check */ }
+  // Requests go out one after another, so quick taps can never leave the server with an older choice than the phone.
+  let regRun = null, regAgain = false;
+  function reportProgress() {
+    if (!S.push || !PUSH) return Promise.resolve();
+    if (regRun) { regAgain = true; return regRun; }
+    regRun = (async () => {
+      do {
+        regAgain = false;
+        try { const sub = await currentSub(); if (sub && S.push) await register(sub); } catch (e) { /* retried on the next daily check */ }
+      } while (regAgain);
+      regRun = null;
+    })();
+    return regRun;
   }
   async function enableZahReminders() {
     S.prefs.nZah = true; save();
@@ -333,7 +404,13 @@
     }
     try { await register(sub); return 'on'; } catch (e) { return 'offline'; }   // subscribed but the server never got it
   }
+  let pushBusy = false;
   async function enablePush() {
+    if (pushBusy) return;                                 // a second tap while the first is still working
+    pushBusy = true;
+    try { await enablePush1(); } finally { pushBusy = false; }
+  }
+  async function enablePush1() {
     // iOS needs the permission request to come straight from the tap, so it is the first thing awaited
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') { toast('لم يُسمح بالإشعارات'); return openPushSheet(); }
@@ -350,6 +427,12 @@
     openPushSheet();
   }
   async function disablePush() {
+    if (pushBusy) return;
+    pushBusy = true;
+    try { await disablePush1(); } finally { pushBusy = false; }
+  }
+  async function disablePush1() {
+    if (regRun) await regRun.catch(() => {});             // let a registration that is on its way finish first, or it would re-add this device
     const sub = await currentSub();
     if (sub) { try { await api('/unsubscribe', { subscription: sub.toJSON() }); } catch (e) { /* the server drops it on the next send anyway */ } await sub.unsubscribe().catch(() => {}); }
     S.push = null; save(); closeModal(); toast('أُوقفت الإشعارات على هذا الجهاز'); refreshPushBtn();
@@ -517,7 +600,7 @@
   }
   // RTL book: the next page lies to the left, so a finger moving left→right (dx > 0) turns forward.
   function turn(dir) {
-    if (turning || !DATA) return;
+    if (turning || !DATA || pageIdx < 0 || !inReader()) return;
     const j = dir === 'next' ? pageIdx + 1 : pageIdx - 1;
     if (j < 0 || j >= pagesOf().length) return;
     turning = true;
@@ -529,7 +612,8 @@
       setFlip(st, (dir === 'next' ? 1 : -1) * window.innerWidth * 1.05);
     }
     if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* ignore */ } }
-    setTimeout(() => { turning = false; enterDir = dir; location.hash = base() + (j + 1); }, 230);
+    const from = location.hash;
+    setTimeout(() => { turning = false; if (location.hash !== from) return; enterDir = dir; go(base() + (j + 1), true); }, 230);   // skipped if the user went elsewhere meanwhile
   }
   function attachSwipe(stage) {
     let g = null, pinch = null;
@@ -599,15 +683,22 @@
     const t = rstate(); if (!t) return;
     const el = document.querySelector(`#stage [data-q="${q}"]`);
     const same = t.mark && t.mark.page === i && t.mark.q === q;
-    document.querySelectorAll('#stage .mark').forEach(e => e.classList.remove('mark'));
-    if (same && !quiet) { t.mark = null; toast('أُزيلت علامة التوقف'); }
+    const prev = t.mark ? Object.assign({}, t.mark) : null, bk = book;
+    const paint = () => {
+      document.querySelectorAll('#stage .mark').forEach(e => e.classList.remove('mark'));
+      const m = t.mark, e = m && m.page === pageIdx ? document.querySelector(`#stage [data-q="${m.q}"]`) : null;
+      if (e) e.classList.add('mark');
+      const mb = $('#markBtn'); if (mb) mb.classList.toggle('on', !!m);
+    };
+    // a stray tap must not silently lose the real stopping place: every change can be taken back
+    const undo = () => { if (book !== bk || rstate() !== t) return; t.mark = prev; paint(); save(true); toast(prev ? 'أُعيدت علامة التوقف' : 'أُزيلت علامة التوقف'); };
+    if (same && !quiet) { t.mark = null; toast('أُزيلت علامة التوقف', 'تراجع', undo); }
     else {
       const label = el ? (el.dataset.n ? 'سورة ' + el.dataset.s + ' · الآية ' + el.dataset.n : 'البسملة') : '';
       t.mark = { page: i, q, label };
-      if (el) el.classList.add('mark');
-      if (!quiet) toast('علامة التوقف عند ' + (el && el.dataset.n ? 'الآية ' + el.dataset.n : 'البسملة'));
+      if (!quiet) toast('علامة التوقف عند ' + (el && el.dataset.n ? 'الآية ' + el.dataset.n : 'البسملة'), 'تراجع', undo);
     }
-    const mb = $('#markBtn'); if (mb) mb.classList.toggle('on', !!t.mark);
+    paint();
     save(!quiet);
   }
   function scrollToMark() {
@@ -620,7 +711,7 @@
   function gotoMark() {
     const t = rstate(), m = t && t.mark;
     if (!m) return toast(S.prefs.mode === 'listen' ? 'علامة التوقف تتبع الآية التي تُتلى' : 'اضغط على أي آية لوضع علامة التوقف عندها');
-    if (m.page === pageIdx) scrollToMark(); else { goMark = true; enterDir = ''; location.hash = base() + (m.page + 1); }
+    if (m.page === pageIdx) scrollToMark(); else { goMark = true; enterDir = ''; go(base() + (m.page + 1), true); }
   }
 
   /* ---------- views ---------- */
@@ -658,6 +749,7 @@
   function renderHome() {
     pageIdx = -1; releaseWake();
     if (!audio.paused) audio.pause();
+    dropEmptySession();
     const P = DATA.pages, s = S.session, done = new Set(s ? s.done : []);
     const today = (S.history[dayKey()] || { count: 0, ms: 0 });
     const listen = S.prefs.mode === 'listen';
@@ -743,7 +835,8 @@
     paint(!!S.push && !!S.prefs.nZah);
   }
   function zahFinishPart(i) {
-    const go = () => {
+    const done = () => {
+      if (location.hash !== '#/z/' + (i + 1)) return;      // the view changed while the question was open
       const z = zahState();
       if (!z.done.includes(i)) z.done.push(i);
       z.done.sort((x, y) => x - y);
@@ -753,10 +846,10 @@
       Object.keys(z.days).sort().slice(0, -400).forEach(k => delete z.days[k]);
       S.zlast = i;
       stopAudio(); save(true); syncSWState(); clearBadge(); reportProgress();
-      location.hash = '#/zdone';
+      go('#/zdone', true);
     };
     const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 700;
-    if (atEnd) go(); else confirmSheet('لم تصل إلى آخر القسم', 'هل أتممت قراءة هذا القسم كاملاً؟', 'نعم، أنجزت', go);
+    if (atEnd) done(); else confirmSheet('لم تصل إلى آخر القسم', 'هل أتممت قراءة هذا القسم كاملاً؟', 'نعم، أنجزت', done);
   }
   function renderZDone() {
     pageIdx = -1; releaseWake();
@@ -851,7 +944,8 @@
     attachSwipe(stage);
     fitText();
     $('#nextBtn').addEventListener('click', () => {
-      if (zah) { if (!isDone(i)) zahFinishPart(i); else if (isLast) location.hash = '#/z'; else turn('next'); }
+      if (!inReader() || !$('#modal').hidden) return;      // a second tap after «أنجزت» / «إتمام الرقية» does nothing
+      if (zah) { if (!isDone(i)) zahFinishPart(i); else if (isLast) go('#/z', true); else turn('next'); }
       else if (isLast) tryFinish(); else turn('next');
     });
     $('#prevBtn').addEventListener('click', () => turn('prev'));
@@ -878,7 +972,7 @@
         if (String(window.getSelection && window.getSelection()).length) return;   // the tap ended a text selection
         const el = e.target.closest('[data-q]'); if (el) setMark(i, +el.dataset.q);
       });
-      if (!S.hintMark) { S.hintMark = 1; save(); setTimeout(() => toast('اضغط على أي آية لوضع علامة التوقف عندها'), 900); }
+      if (!S.hintMark) { S.hintMark = 1; save(); setTimeout(() => { if ($('#toast').hidden && pageIdx >= 0) toast('اضغط على أي آية لوضع علامة التوقف عندها'); }, 900); }   // never over a message that is already showing
     }
     requestWake();
     updateTimer();
@@ -894,7 +988,7 @@
     pageIdx = -1; releaseWake();
     const r = S.lastResult;
     const today = (S.history[dayKey()] || { count: 0 }).count;
-    if (!r) { location.hash = '#/'; return; }
+    if (!r) { go('#/', true); return; }
     app.innerHTML = r.ok ? `<article class="card finish result" style="margin-top:36px">
         <img src="icons/logo-mark.png" alt="" width="104" height="104">
         <h3 class="goldtxt">تقبّل الله منك</h3>
@@ -975,7 +1069,22 @@
     else if (h === '#/zdone') { renderZDone(); window.scrollTo(0, 0); }
     else { renderHome(); window.scrollTo(0, 0); }
   }
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', () => { closeSheet(); closeModal(); route(); });   // «رجوع» with a sheet open must not leave it over the next view
+
+  // The app open twice (two tabs, or a tab and the installed app): take what the other one saved instead of overwriting it.
+  window.addEventListener('storage', e => {
+    if (e.key !== KEY || e.newValue === null) return;
+    let j; try { j = JSON.parse(e.newValue); } catch (x) { return; }
+    clearTimeout(saveT);
+    S = sanitize(j);
+    if (DATA && S.session) { if (S.session.page >= DATA.pages.length) S.session.page = 0; if (S.session.mark && S.session.mark.page >= DATA.pages.length) S.session.mark = null; }
+    applyPrefs();
+    if (!DATA) return;
+    if (pageIdx >= 0) {                                   // reading here: stay on the page unless the reading was ended over there
+      if (book === 'ruq' && !S.session) { stopAudio(); go('#/', true); }
+      else if (book === 'zah' && zahState().done.includes(pageIdx)) go('#/z', true);
+    } else if ($('#modal').hidden && $('#sheet').hidden) route();
+  });
 
   document.addEventListener('keydown', e => {
     if (pageIdx < 0 || !$('#sheet').hidden || !$('#modal').hidden || /input|select|textarea/i.test(e.target.tagName)) return;
@@ -1001,6 +1110,8 @@
     DATA = d;
     remapSession(DATA.pages.map(p => p.id));
     if (S.session && S.session.page >= DATA.pages.length) S.session.page = 0;
+    if (S.session && S.session.mark && S.session.mark.page >= DATA.pages.length) S.session.mark = null;
+    dropEmptySession();
     const h = location.hash;
     if (!h || h === '#/' || h === '#') {                // resume where you stopped, in the text that was open last
       const z = S.zah && S.zah.day === dayKey() ? S.zah : null, s0 = S.session;

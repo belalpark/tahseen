@@ -1,6 +1,6 @@
 /* تحصين — offline cache. Pages, code and texts: network first (so updates show at once), cache when offline.
    Fonts and icons: cache first. Audio streams from the network and is never cached here. */
-const CACHE = 'tahseen-v8';
+const CACHE = 'tahseen-v9';
 const STATE = 'tahseen-state';   // written by the app: time of the last counted reading
 const ASSETS = [
   './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'data/zahrawayn.json', 'data/push.json', 'manifest.webmanifest',

@@ -66,7 +66,7 @@ export class Store extends DurableObject {
     await this.ctx.storage.put('sub:' + id, rec);
     return id;
   }
-  async remove(endpoint) { await this.ctx.storage.delete('sub:' + await idFor(endpoint)); }
+  async remove(endpoint) { const id = await idFor(endpoint); await this.ctx.storage.delete(['sub:' + id, 'test:' + id]); }
   async count() { return (await this.ctx.storage.list({ prefix: 'sub:' })).size; }
   // what the last reminder round did — shown at / so the schedule can be checked without the dashboard
   async status() {
@@ -111,12 +111,18 @@ export class Store extends DurableObject {
       if (!payload) continue;                       // nothing for this device at this hour
       let r = await once(rec, payload);
       if (temporary(r) && retries > 0) { retries--; r = await once(rec, payload); }
+      // While the push was on its way the device may have unsubscribed or changed its choices. Always work on the
+      // record as it is now: never write the copy read before the send back over it.
+      const cur = await this.ctx.storage.get(k);
+      const same = cur && cur.seen === rec.seen;       // not registered again since this batch was read
       if (r.status === 404 || r.status === 410) {
         // removed only when two rounds in a row say the subscription is gone (a single 410 can be a false alarm)
-        if (rec.gone) { await this.ctx.storage.delete(k); gone++; } else { rec.gone = 1; await this.ctx.storage.put(k, rec); suspect++; }
+        if (!same) { /* gone already, or just registered again: leave it alone */ }
+        else if (cur.gone) { await this.ctx.storage.delete(k); await this.ctx.storage.delete('test:' + k.slice(4)); gone++; }
+        else { cur.gone = 1; await this.ctx.storage.put(k, cur); suspect++; }
       } else if (r.status >= 200 && r.status < 300) {
         sent++;
-        if (rec.gone) { delete rec.gone; await this.ctx.storage.put(k, rec); }
+        if (cur && cur.gone) { delete cur.gone; await this.ctx.storage.put(k, cur); }
       } else { failed++; console.log('push failed', rec.device, r.status, r.text); }
     }
     console.log(`round batch: sent ${sent}, removed ${gone}, suspect ${suspect}, failed ${failed}`);
