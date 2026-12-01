@@ -14,7 +14,7 @@
     { id: 'Husary_128kbps', name: 'محمود خليل الحصري' },
     { id: 'Minshawy_Murattal_128kbps', name: 'محمد صديق المنشاوي' }
   ];
-  const VERSION = '1.6';
+  const VERSION = '1.7';
   const SITE = 'https://belalpark.github.io/tahseen/';
   const AUDIO_BASE = 'https://everyayah.com/data/';
   const MIN_SESSION_MS = 4 * 60 * 1000;      // a reading shorter than this is not counted
@@ -617,19 +617,17 @@
   }
   function attachSwipe(stage) {
     let g = null, pinch = null;
-    const dist = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     stage.addEventListener('touchstart', e => {
-      if (e.touches.length === 2) {            // two fingers: pinch to change the text size
+      if (e.touches.length > 1) {              // two fingers do nothing: the text size changes only with the أ+ / أ- buttons
         if (g && g.on) { stage.classList.remove('dragging'); springBack(stage); }
-        g = null; pinch = { d: dist(e) || 1, fs: S.prefs.fs, a: anchorEl() };
+        g = null; pinch = true;
         return;
       }
       if (e.touches.length !== 1 || turning) { g = null; return; }
       const t = e.touches[0]; g = { x: t.clientX, y: t.clientY, t: performance.now(), dx: 0, on: false };
     }, { passive: true });
     stage.addEventListener('touchmove', e => {
-      if (pinch) { if (e.touches.length === 2) setZoom(pinch.fs * dist(e) / pinch.d, pinch.a); return; }
-      if (!g) return;
+      if (pinch || !g) return;
       const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
       if (!g.on) {
         if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3) { g.on = true; stage.classList.add('dragging'); }
@@ -642,7 +640,7 @@
       g.dx = x; setFlip(stage, x);
     }, { passive: true });
     const end = e => {
-      if (pinch) { if (!e.touches || e.touches.length < 2) { pinch = null; save(true); } g = null; return; }
+      if (pinch) { if (!e.touches || !e.touches.length) pinch = null; g = null; return; }
       if (!g || !g.on) { g = null; return; }
       stage.classList.remove('dragging');
       const w = window.innerWidth, v = Math.abs(g.dx) / Math.max(1, performance.now() - g.t);
@@ -656,7 +654,7 @@
     stage.addEventListener('touchcancel', end);
   }
 
-  /* ---------- text size (buttons, pinch, settings) ---------- */
+  /* ---------- text size (buttons, settings) ---------- */
   const topbarH = () => { const t = $('.topbar'); return t ? t.offsetHeight : 0; };
   // the first ayah still visible under the top bar — kept in place while the size changes
   function anchorEl() {
@@ -1101,6 +1099,14 @@
   });
   window.addEventListener('pagehide', () => { saveScroll(); save(true); });
   window.addEventListener('resize', fitText);
+  // Like an installed app: the page itself never zooms. (iOS ignores the viewport setting, so the gestures are refused here.)
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  let lastTap = 0;
+  document.addEventListener('touchend', e => {          // double tap must not zoom either
+    const now = Date.now(), dbl = now - lastTap < 320; lastTap = now;
+    if (dbl && !e.target.closest('button, a, input, select, label, .ayah')) e.preventDefault();
+  }, { passive: false });
 
   /* ---------- boot ---------- */
   applyPrefs();

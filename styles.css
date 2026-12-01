@@ -331,3 +331,10 @@ html[data-theme="light"] .zchips i.ok{color:#fff}
 
 /* v1.6 — toast action («تراجع») */
 .toast-act{font:inherit;font-weight:700;color:var(--gold,#d9b45a);background:none;border:1px solid currentColor;border-radius:10px;padding:3px 12px;margin-inline-start:12px;cursor:pointer}
+
+/* v1.7 — steady like an app: no page zoom, no sideways drift, no rubber-band, and solid bars that never veil the text */
+html{overscroll-behavior:none;touch-action:pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:clip}
+body{touch-action:pan-y;overflow-x:clip}
+select,input,textarea{font-size:max(16px,1em)}            /* iOS zooms the page when a smaller field is focused */
+.topbar{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-bottom:1px solid var(--line);padding-bottom:9px}
+.pager{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;border-top:1px solid var(--line)}
