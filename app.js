@@ -14,7 +14,7 @@
     { id: 'Husary_128kbps', name: 'محمود خليل الحصري' },
     { id: 'Minshawy_Murattal_128kbps', name: 'محمد صديق المنشاوي' }
   ];
-  const VERSION = '1.7';
+  const VERSION = '1.8';
   const SITE = 'https://belalpark.github.io/tahseen/';
   const AUDIO_BASE = 'https://everyayah.com/data/';
   const MIN_SESSION_MS = 4 * 60 * 1000;      // a reading shorter than this is not counted
@@ -38,7 +38,9 @@
 
   /* ---------- state (localStorage) ---------- */
   const KEY = 'tahseen.v2', OLD_KEY = 'tahseen.v1';
-  const DEF = { fs: 1, theme: 'dark', mode: 'read', reciter: RECITERS[0].id, repeat: 1, auto: true, wake: true, nRuq: true, nZah: false };
+  const DEF = { fs: 1, theme: 'dark', mode: 'read', reciter: RECITERS[0].id, repeat: 1, auto: true, wake: true, nRuq: true, nZah: false, nAdhk: false, nPray: false };
+  // ways of working out the prayer times (the same names the server knows)
+  const METHODS = { UmmAlQura: 'أم القرى (السعودية)', MuslimWorldLeague: 'رابطة العالم الإسلامي', Egyptian: 'الهيئة المصرية العامة للمساحة', Karachi: 'جامعة العلوم الإسلامية بكراتشي', Dubai: 'دبي والخليج', Kuwait: 'الكويت', Qatar: 'قطر', Turkey: 'تركيا (ديانت)', Tehran: 'طهران', Singapore: 'سنغافورة وماليزيا وإندونيسيا', NorthAmerica: 'أمريكا الشمالية (ISNA)', MoonsightingCommittee: 'لجنة رؤية الهلال' };
   const fresh = () => ({ prefs: Object.assign({}, DEF), session: null, history: {}, lastRead: 0, total: 0, installSeen: 0, lastResult: null });
   // Saved state can be old, half-written or damaged: keep what is valid and drop the rest, so the app always opens.
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -53,7 +55,7 @@
     if (p.mode !== 'read' && p.mode !== 'listen') p.mode = 'read';
     if (![1, 3, 7].includes(p.repeat)) p.repeat = 1;
     if (!RECITERS.some(r => r.id === p.reciter)) p.reciter = RECITERS[0].id;
-    ['auto', 'wake', 'nRuq', 'nZah'].forEach(k => { if (typeof p[k] !== 'boolean') p[k] = DEF[k]; });
+    ['auto', 'wake', 'nRuq', 'nZah', 'nAdhk', 'nPray'].forEach(k => { if (typeof p[k] !== 'boolean') p[k] = DEF[k]; });
     const s = o.session;
     if (!isObj(s) || !isInt(s.page, 0, 50)) o.session = null;
     else {
@@ -85,6 +87,13 @@
     if (!(Array.isArray(o.zparts) && o.zparts.every(x => typeof x === 'string'))) delete o.zparts;
     if (!isInt(o.zlast, 0, 6)) delete o.zlast;
     if (o.last !== 'ruq' && o.last !== 'zah') delete o.last;
+    const L = o.loc;
+    if (isObj(L) && typeof L.lat === 'number' && isFinite(L.lat) && Math.abs(L.lat) <= 66 && typeof L.lon === 'number' && isFinite(L.lon) && Math.abs(L.lon) <= 180) o.loc = { lat: L.lat, lon: L.lon, name: typeof L.name === 'string' ? L.name.slice(0, 40) : '' };
+    else delete o.loc;
+    if (!Object.prototype.hasOwnProperty.call(METHODS, o.method)) delete o.method;
+    const ad = o.adhk;
+    if (!isObj(ad) || typeof ad.day !== 'string') delete o.adhk;
+    else ['m', 'e'].forEach(k => { const c = {}; if (isObj(ad[k])) Object.keys(ad[k]).forEach(i => { if (isInt(+i, 0, 99) && isInt(ad[k][i], 1, 1000)) c[i] = ad[k][i]; }); ad[k] = c; });
     return o;
   }
   let S = fresh();
@@ -128,6 +137,129 @@
     return fetch('data/zahrawayn.json').then(r => r.json()).then(d => { ZDATA = d; S.zparts = d.pages.map(p => p.sub); save(); syncSWState(); return d; });
   }
   let pageIdx = -1, enterDir = '', turning = false;
+
+  /* ---------- أذكار الصباح والمساء + مواقيت الصلاة ---------- */
+  let ADATA = null;            // data/adhkar.json — من «حصن المسلم»
+  function loadA() { return ADATA ? Promise.resolve(ADATA) : fetch('data/adhkar.json').then(r => r.json()).then(d => { ADATA = d; return d; }); }
+  function adhkState() { const d = dayKey(); if (!S.adhk || S.adhk.day !== d) S.adhk = { day: d, m: {}, e: {} }; return S.adhk; }
+  const escH = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // the method usual in the phone's own country, guessed from its time zone; it can be changed in the place sheet
+  const TZ_METHOD = [[/^Asia\/(Riyadh|Aden)$/, 'UmmAlQura'], [/^Asia\/Kuwait$/, 'Kuwait'], [/^Asia\/Qatar$/, 'Qatar'], [/^Asia\/(Dubai|Muscat|Bahrain)$/, 'Dubai'],
+    [/^(Africa\/(Cairo|Khartoum|Tripoli|Juba)|Asia\/(Damascus|Beirut|Amman|Baghdad|Gaza|Hebron|Jerusalem))$/, 'Egyptian'], [/^Asia\/(Karachi|Kolkata|Calcutta|Dhaka|Kabul|Colombo|Kathmandu)$/, 'Karachi'],
+    [/^(Europe|Asia)\/Istanbul$/, 'Turkey'], [/^Asia\/Tehran$/, 'Tehran'], [/^Asia\/(Singapore|Kuala_Lumpur|Kuching|Brunei|Jakarta|Pontianak|Makassar|Jayapura)$/, 'Singapore'], [/^America\//, 'NorthAmerica']];
+  const autoMethod = () => { let z = ''; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* unknown */ } const m = TZ_METHOD.find(x => x[0].test(z)); return m ? m[1] : 'MuslimWorldLeague'; };
+  const methodKey = () => S.method || autoMethod();
+  const PNAMES = { fajr: 'الفجر', sunrise: 'الشروق', dhuhr: 'الظهر', asr: 'العصر', maghrib: 'المغرب', isha: 'العشاء' };
+  const clock = d => { const h = d.getHours(); return (h % 12 || 12) + ':' + pad2(d.getMinutes()) + ' ' + (h < 12 ? 'ص' : 'م'); };
+  // today's times at the saved place, or null when there is no place yet
+  function ptimes(d) {
+    const A = window.adhan; if (!A || !S.loc) return null;
+    try {
+      const t = new A.PrayerTimes(new A.Coordinates(S.loc.lat, S.loc.lon), d || new Date(), A.CalculationMethod[methodKey()]()), o = {};
+      Object.keys(PNAMES).forEach(k => { o[k] = t[k]; });
+      return Object.values(o).every(x => x instanceof Date && !isNaN(x)) ? o : null;
+    } catch (e) { return null; }
+  }
+  const CITIES = [
+    ['السعودية', [['الرياض', 24.71, 46.68], ['مكة المكرمة', 21.42, 39.83], ['المدينة المنورة', 24.47, 39.61], ['جدة', 21.54, 39.17], ['الدمام', 26.43, 50.10], ['الطائف', 21.27, 40.42], ['بريدة', 26.33, 43.97], ['تبوك', 28.38, 36.57], ['أبها', 18.22, 42.51], ['حائل', 27.52, 41.69], ['جازان', 16.89, 42.55], ['نجران', 17.49, 44.13], ['الأحساء', 25.38, 49.59]]],
+    ['اليمن', [['صنعاء', 15.35, 44.21], ['عدن', 12.79, 45.02], ['تعز', 13.58, 44.02], ['الحديدة', 14.80, 42.95], ['المكلا', 14.54, 49.12], ['إب', 13.97, 44.18], ['ذمار', 14.54, 44.40], ['مأرب', 15.46, 45.33]]],
+    ['الخليج', [['الكويت', 29.38, 47.99], ['الدوحة', 25.29, 51.53], ['المنامة', 26.23, 50.59], ['أبوظبي', 24.45, 54.38], ['دبي', 25.20, 55.27], ['الشارقة', 25.35, 55.39], ['مسقط', 23.59, 58.41]]],
+    ['الشام والعراق', [['عمّان', 31.95, 35.93], ['القدس', 31.78, 35.23], ['غزة', 31.50, 34.47], ['دمشق', 33.51, 36.29], ['حلب', 36.20, 37.16], ['بيروت', 33.89, 35.50], ['بغداد', 33.31, 44.37], ['البصرة', 30.51, 47.81], ['الموصل', 36.34, 43.13]]],
+    ['مصر والسودان وشمال أفريقيا', [['القاهرة', 30.04, 31.24], ['الإسكندرية', 31.20, 29.92], ['الخرطوم', 15.50, 32.56], ['طرابلس', 32.89, 13.19], ['تونس', 36.81, 10.18], ['الجزائر', 36.75, 3.06], ['الرباط', 34.02, -6.84], ['الدار البيضاء', 33.57, -7.59], ['نواكشوط', 18.08, -15.98]]],
+    ['مدن أخرى', [['إسطنبول', 41.01, 28.98], ['كوالالمبور', 3.14, 101.69], ['جاكرتا', -6.21, 106.85], ['كراتشي', 24.86, 67.01], ['لندن', 51.51, -0.13], ['برلين', 52.52, 13.40], ['باريس', 48.86, 2.35], ['نيويورك', 40.71, -74.01]]]
+  ];
+  function nearestCity(la, lo) {
+    let best = '', bd = 0.45;                            // about 50 km
+    CITIES.forEach(g => g[1].forEach(c => { const d = Math.hypot(c[1] - la, (c[2] - lo) * Math.cos(la * Math.PI / 180)); if (d < bd) { bd = d; best = c[0]; } }));
+    return best;
+  }
+  function setLoc(la, lo, name) {
+    S.loc = { lat: Math.round(la * 100) / 100, lon: Math.round(lo * 100) / 100, name };
+    save(true); reportProgress(); toast('الموقع: ' + name);
+    if (onHome()) renderHome();
+  }
+  function openLocSheet() {
+    closeSheet();
+    const opts = CITIES.map(g => `<optgroup label="${g[0]}">${g[1].map(c => `<option value="${c[1]},${c[2]},${c[0]}"${S.loc && S.loc.name === c[0] ? ' selected' : ''}>${c[0]}</option>`).join('')}</optgroup>`).join('');
+    openModal(`<div class="sheet-grip"></div><h2>موقعك لحساب المواقيت</h2>
+      <p class="note">يُستعمل لحساب أوقات الصلاة والشروق والغروب فقط، ويُحفظ بدقة تقريبية (نحو كيلومتر).${S.loc ? ' الحالي: <b>' + escH(S.loc.name) + '</b>.' : ''}</p>
+      <button class="btn gold block" id="lGeo">تحديد موقعي تلقائياً</button>
+      <div class="set-row"><label for="lCity">أو اختر مدينتك</label><select id="lCity"><option value="">— اختر —</option>${opts}</select></div>
+      <div class="set-row"><label for="lMethod">طريقة الحساب</label><select id="lMethod"><option value="">تلقائي: ${METHODS[autoMethod()]}</option>${Object.keys(METHODS).map(k => `<option value="${k}"${S.method === k ? ' selected' : ''}>${METHODS[k]}</option>`).join('')}</select></div>
+      <button class="btn ghost block" data-close style="margin-top:10px">تم</button>`);
+    $('#lGeo').addEventListener('click', () => {
+      if (!navigator.geolocation) return toast('هذا المتصفح لا يحدّد الموقع — اختر مدينتك من القائمة');
+      toast('جارٍ تحديد الموقع…');
+      navigator.geolocation.getCurrentPosition(p => {
+        const la = p.coords.latitude, lo = p.coords.longitude;
+        if (!(Math.abs(la) <= 66)) return toast('تعذّر حساب المواقيت لهذا الموقع — اختر أقرب مدينة');
+        closeModal(); setLoc(la, lo, nearestCity(la, lo) || 'موقعي الحالي');
+      }, () => toast('تعذّر تحديد الموقع — اختر مدينتك من القائمة'), { timeout: 15000, maximumAge: 3600000 });
+    });
+    $('#lCity').addEventListener('change', e => { const v = e.target.value.split(','); if (v.length === 3) { closeModal(); setLoc(+v[0], +v[1], v[2]); } });
+    $('#lMethod').addEventListener('change', e => { if (e.target.value) S.method = e.target.value; else delete S.method; save(true); reportProgress(); if (onHome()) renderHome(); });
+  }
+  function ptimesHTML() {
+    const t = ptimes(); if (!t) return '';
+    const now = Date.now(), keys = Object.keys(PNAMES), nx = keys.find(k => k !== 'sunrise' && t[k].getTime() > now);
+    return `<div class="ptimes">${keys.map(k => `<div class="${k === nx ? 'nx' : ''}${k === 'sunrise' ? ' sr' : ''}"><small>${PNAMES[k]}</small><b>${clock(t[k]).replace(/ [صم]$/, '')}</b></div>`).join('')}</div>`;
+  }
+  function adhkCardHTML() {
+    const st = adhkState(), eve = new Date().getHours() >= 12;
+    const n = w => Object.keys(st[w]).length;
+    return `<section class="box">
+        <div class="sess-top"><div><h3>أذكار الصباح والمساء</h3><p class="sub">من «حصن المسلم»${n('m') || n('e') ? ' · بدأتها اليوم' : ''}</p></div></div>
+        <div class="row2" style="grid-template-columns:1fr 1fr"><a class="btn ${eve ? 'ghost' : 'gold'}" href="#/d/m">أذكار الصباح</a><a class="btn ${eve ? 'gold' : 'ghost'}" href="#/d/e">أذكار المساء</a></div>
+        ${S.loc ? ptimesHTML() + `<p class="sub" style="margin-top:8px">مواقيت ${escH(S.loc.name)} · ${METHODS[methodKey()]} · <a href="#" id="locBtn" class="lnk">تغيير</a></p>`
+          : '<p class="sub" style="margin-top:10px">حدّد مدينتك لعرض مواقيت الصلاة، وللتذكير بالأذكار عند الشروق والغروب.</p><button class="btn ghost block" id="locBtn" style="margin-top:8px">تحديد الموقع</button>'}
+      </section>`;
+  }
+  function renderAdhkar(w) {
+    pageIdx = -1; releaseWake();
+    if (!audio.paused) audio.pause();
+    const st = adhkState()[w], list = ADATA.items.map((it, i) => [it, i]).filter(x => x[0].w === 0 || x[0].w === (w === 'm' ? 1 : 2));
+    const times = n => (n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتان' : n <= 10 ? n + ' مرات' : n + ' مرة');
+    const prog = () => { const d = list.filter(x => (st[x[1]] || 0) >= x[0].n).length; return d >= list.length ? 'أتممتها — تقبّل الله منك' : 'أتممت ' + d + ' من ' + list.length; };
+    app.innerHTML = `<div class="reader adhkar">
+      <header class="topbar"><div class="row"><a class="icon-btn" href="#/" aria-label="الرئيسية">${I.home}</a>
+        <div class="ttl"><b>${w === 'm' ? 'أذكار الصباح' : 'أذكار المساء'}</b><small id="dProg">${prog()}</small></div>
+        <button class="icon-btn" id="gear" aria-label="الإعدادات">${I.gear}</button></div></header>
+      ${list.map(([it, i]) => { const c = Math.min(st[i] || 0, it.n); return `<section class="box dh${c >= it.n ? ' ok' : ''}">
+        ${it.q ? `<h3 class="dq">${it.q.title}</h3>${it.pre ? `<p class="dpre">${it.pre}</p>` : ''}${it.q.basmala ? `<p class="basmala">${DATA.basmala}</p>` : ''}<p class="mushaf">${it.q.ayahs.map(a => `${a[1]}&nbsp;<span class="an">۝${arDigits(a[0])}</span>`).join(' ')}</p>` : `<p class="dhikr">${escH(it.t)}</p>`}
+        <button class="cnt" data-i="${i}" data-n="${it.n}" aria-label="عدّ"><b>${c}</b><span> / ${it.n} · ${times(it.n)}</span></button>
+        ${it.f || it.r ? `<details class="dsrc"><summary>الفضل والمصدر</summary>${it.f ? `<p>${escH(it.f)}</p>` : ''}${it.r ? `<p class="r">${escH(it.r)}</p>` : ''}</details>` : ''}
+      </section>`; }).join('')}
+      <p class="note">${escH(ADATA.source)}</p>
+      <div class="row2" style="grid-template-columns:1fr 1fr"><a class="btn ghost" href="#/d/${w === 'm' ? 'e' : 'm'}">${w === 'm' ? 'أذكار المساء' : 'أذكار الصباح'}</a><a class="btn gold" href="#/">الرئيسية</a></div>
+    </div>`;
+    $('#gear').addEventListener('click', openSheet);
+    app.querySelectorAll('.cnt').forEach(b => b.addEventListener('click', () => {
+      const i = b.dataset.i, n = +b.dataset.n, cur = adhkState()[w];
+      if ((cur[i] || 0) >= n) return;
+      cur[i] = (cur[i] || 0) + 1; st[i] = cur[i]; save();
+      b.querySelector('b').textContent = cur[i];
+      if (navigator.vibrate) { try { navigator.vibrate(cur[i] >= n ? 30 : 8); } catch (e) { /* ignore */ } }
+      if (cur[i] >= n) { b.closest('.dh').classList.add('ok'); $('#dProg').textContent = prog(); }
+    }));
+  }
+  // «حان وقت الأذان»: opened from a prayer notification; the takbir plays here because a notification itself cannot carry a sound
+  const takbir = new Audio(); takbir.preload = 'none';
+  function renderAdhan(p) {
+    pageIdx = -1; releaseWake();
+    const t = ptimes(), name = PNAMES[p] && p !== 'sunrise' ? PNAMES[p] : '';
+    app.innerHTML = `<header class="apphead"><img src="icons/logo-mark.png" alt="" width="46" height="46"><h1 class="goldtxt">تحصين</h1><a class="icon-btn" href="#/" aria-label="الرئيسية">${I.home}</a></header>
+      <section class="box" style="text-align:center"><p class="sub">الله أكبر · الله أكبر</p><h2 class="goldtxt" style="font:700 34px/1.5 'Ruqaa';margin:6px 0">حان وقت ${name ? 'صلاة ' + name : 'الصلاة'}</h2>
+        <p class="sub">${t && name ? clock(t[p]) + ' · ' + escH(S.loc.name) : ''}</p>
+        <button class="btn gold block" id="takBtn" hidden style="margin-top:12px">تشغيل التكبير</button></section>
+      ${S.loc ? '<section class="box">' + ptimesHTML() + '</section>' : ''}
+      <a class="btn ghost block" href="#/">الرئيسية</a>`;
+    const b = $('#takBtn'), play = () => { takbir.src = 'audio/takbir.mp3'; takbir.currentTime = 0; return takbir.play(); };
+    fetch('audio/takbir.mp3', { method: 'HEAD' }).then(r => {
+      if (!r.ok || !$('#takBtn')) return;
+      b.hidden = false; b.addEventListener('click', () => play().catch(() => toast('تعذّر تشغيل الصوت')));
+      play().catch(() => { /* the phone wants a tap first: the button is there */ });
+    }).catch(() => {});
+  }
 
   /* ---------- icons ---------- */
   const I = {
@@ -363,7 +495,8 @@
     const r = await api('/subscribe', {
       subscription: sub.toJSON(), device: deviceLabel(),
       tz: -new Date().getTimezoneOffset(),                                   // reminders follow the phone's own clock
-      topics: { ruq: S.prefs.nRuq !== false, zah: !!S.prefs.nZah },
+      topics: { ruq: S.prefs.nRuq !== false, zah: !!S.prefs.nZah, adhk: !!S.prefs.nAdhk, pray: !!S.prefs.nPray },
+      loc: S.loc ? { lat: S.loc.lat, lon: S.loc.lon } : undefined, method: methodKey(),
       zah: { day: z.day, count: z.done.length }                              // the server skips parts already read today
     });
     if (!r.ok) throw new Error(r.error || 'subscribe');
@@ -465,9 +598,12 @@
     closeSheet();
     openModal('<div class="sheet-grip"></div><h2>الإشعارات</h2><p class="note">جارٍ التحقق…</p>');
     const st = await pushState();
-    const times = '<p class="note">تذكير الرقية «هل قرأت التحصين؟»: 5 فجراً، 11 ظهراً، 5 عصراً، 11 مساءً. تذكير الزهراوين: قسم كل ساعتين من 8 صباحاً إلى 8 مساءً. المواعيد بتوقيت جهازك.</p>';
+    const times = '<p class="note">تذكير الرقية «هل قرأت التحصين؟»: 5 فجراً، 11 ظهراً، 5 عصراً، 11 مساءً. تذكير الزهراوين: قسم كل ساعتين من 8 صباحاً إلى 8 مساءً. الأذكار والصلوات بحسب موقعك، ويصل إشعارها بنغمة الجوال المعتادة.</p>';
     const topics = `<div class="set-row"><label for="nRuq">تذكير الرقية (كل 6 ساعات)</label><input type="checkbox" id="nRuq" class="switch"${S.prefs.nRuq !== false ? ' checked' : ''}></div>
-      <div class="set-row"><label for="nZah">تذكير الزهراوين (7 أقسام في اليوم)</label><input type="checkbox" id="nZah" class="switch"${S.prefs.nZah ? ' checked' : ''}></div>`;
+      <div class="set-row"><label for="nZah">تذكير الزهراوين (7 أقسام في اليوم)</label><input type="checkbox" id="nZah" class="switch"${S.prefs.nZah ? ' checked' : ''}></div>
+      <div class="set-row"><label for="nAdhk">أذكار الصباح والمساء (عند الشروق والغروب)</label><input type="checkbox" id="nAdhk" class="switch"${S.prefs.nAdhk ? ' checked' : ''}></div>
+      <div class="set-row"><label for="nPray">أوقات الصلاة (عند الأذان)</label><input type="checkbox" id="nPray" class="switch"${S.prefs.nPray ? ' checked' : ''}></div>
+      <div class="set-row"><label>الموقع: <b>${S.loc ? escH(S.loc.name) : 'لم يُحدَّد'}</b></label><button class="btn ghost small" id="pLoc">${S.loc ? 'تغيير' : 'تحديد'}</button></div>`;
     const H = t => `<div class="sheet-grip"></div><h2>${t}</h2>`;
     let html;
     if (st === 'ios-browser') html = H('الإشعارات على آيفون') + `<p class="note" style="font-size:17px">آيفون يسمح بالإشعارات فقط للتطبيق المضاف إلى الشاشة الرئيسية (iOS 16.4 أو أحدث). أضِف «تحصين» إلى الشاشة الرئيسية، ثم افتحه من أيقونته وفعّل الإشعارات.</p>
@@ -485,7 +621,12 @@
     on('#pOff', disablePush);
     on('#pTest', testNotification);
     on('#pRetry', openPushSheet);
-    ['nRuq', 'nZah'].forEach(k => { const c = $('#' + k); if (c) c.addEventListener('change', () => { S.prefs[k] = c.checked; save(); reportProgress(); if (location.hash === '#/z' && ZDATA) renderZah(); }); });
+    on('#pLoc', openLocSheet);
+    ['nRuq', 'nZah', 'nAdhk', 'nPray'].forEach(k => { const c = $('#' + k); if (c) c.addEventListener('change', () => {
+      S.prefs[k] = c.checked; save(); reportProgress();
+      if (location.hash === '#/z' && ZDATA) renderZah();
+      if (c.checked && (k === 'nAdhk' || k === 'nPray') && !S.loc) openLocSheet();        // these two need a place
+    }); });
     refreshPushBtn();
   }
 
@@ -775,6 +916,7 @@
       ${due ? `<div class="remind">${I.bell}<div><b>هل قرأت التحصين؟</b><small>${S.lastRead ? 'آخر قراءة محتسبة ' + ago(Date.now() - S.lastRead) : 'لم تُسجَّل قراءة محتسبة بعد'}</small></div><button class="btn ghost small" id="remPush" style="flex:none;padding:7px 10px;font-size:14.5px" hidden>فعّل الإشعارات</button></div>` : ''}
       ${sess}
       ${zahCardHTML()}
+      ${adhkCardHTML()}
       <section class="box">
         <div class="stats">
           <div class="big"><div><b>${today.count}</b><small>رقية اليوم</small></div></div>
@@ -799,6 +941,7 @@
     const sb = $('#startBtn'); if (sb) sb.addEventListener('click', startOver);
     const rs = $('#resumeBtn'); if (rs) rs.addEventListener('click', () => { goMark = true; });
     const zg = $('#zGo'); if (zg) zg.addEventListener('click', () => { goMark = true; });
+    const lb = $('#locBtn'); if (lb) lb.addEventListener('click', e => { e.preventDefault(); openLocSheet(); });
     const rb = $('#restartBtn'); if (rb) rb.addEventListener('click', () => confirmSheet('البدء من جديد', 'ستبدأ جلسة جديدة من الصفحة الأولى، ويُصفَّر عدّاد الجلسة الحالية دون احتسابها.', 'ابدأ من جديد', startOver));
   }
 
@@ -1048,6 +1191,16 @@
       loadZ().then(route).catch(() => { app.innerHTML = '<p class="note" style="margin-top:40vh">تعذّر تحميل النص. تحقّق من الاتصال ثم أعد المحاولة.</p><p style="text-align:center"><a class="btn ghost" href="#/">الرئيسية</a></p>'; });
       return;
     }
+    const dm = h.match(/^#\/d\/([me])$/), am = h.match(/^#\/adhan\/([a-z]+)$/);
+    if (dm) {
+      if (!ADATA) {
+        app.innerHTML = '<div class="splash"><img src="icons/logo-mark.png" alt="" width="120" height="120"><b class="goldtxt">الأذكار</b></div>';
+        loadA().then(route).catch(() => { app.innerHTML = '<p class="note" style="margin-top:40vh">تعذّر تحميل الأذكار. تحقّق من الاتصال ثم أعد المحاولة.</p><p style="text-align:center"><a class="btn ghost" href="#/">الرئيسية</a></p>'; });
+        return;
+      }
+      saveScroll(); stopAudio(); renderAdhkar(dm[1]); window.scrollTo(0, 0); return;
+    }
+    if (am) { saveScroll(); stopAudio(); renderAdhan(am[1]); window.scrollTo(0, 0); return; }
     if (m || z) {
       const nb = z ? 'zah' : 'ruq';
       if (nb !== book) { saveScroll(); stopAudio(); pageIdx = -1; book = nb; }
@@ -1101,11 +1254,11 @@
   window.addEventListener('resize', fitText);
   // Like an installed app: the page itself never zooms. (iOS ignores the viewport setting, so the gestures are refused here.)
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-  document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
   let lastTap = 0;
   document.addEventListener('touchend', e => {          // double tap must not zoom either
     const now = Date.now(), dbl = now - lastTap < 320; lastTap = now;
-    if (dbl && !e.target.closest('button, a, input, select, label, .ayah')) e.preventDefault();
+    if (dbl && e.cancelable && !e.target.closest('button, a, input, select, label, .ayah')) e.preventDefault();
   }, { passive: false });
 
   /* ---------- boot ---------- */

@@ -1,9 +1,9 @@
 /* تحصين — offline cache. Pages, code and texts: network first (so updates show at once), cache when offline.
    Fonts and icons: cache first. Audio streams from the network and is never cached here. */
-const CACHE = 'tahseen-v10';
+const CACHE = 'tahseen-v11';
 const STATE = 'tahseen-state';   // written by the app: time of the last counted reading
 const ASSETS = [
-  './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'data/zahrawayn.json', 'data/push.json', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'app.js', 'data/ruqyah.json', 'data/zahrawayn.json', 'data/adhkar.json', 'vendor/adhan.js', 'data/push.json', 'manifest.webmanifest',
   'fonts/UthmanicHafs-v-3.0.ttf', 'fonts/amiri-700.woff2', 'fonts/amiri-latin-700.woff2',
   'fonts/ruqaa-700.woff2', 'fonts/ruqaa-latin-700.woff2',
   'icons/logo-mark.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'
@@ -51,6 +51,9 @@ self.addEventListener('push', e => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = {}; }
   e.waitUntil(readState().then(st => {
     const opts = { icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', lang: 'ar', dir: 'rtl', renotify: true };
+    if (d.kind === 'pray' || d.kind === 'adhk') {       // prayer time, or morning / evening adhkar: the server wrote the text for this device's place
+      return self.registration.showNotification(d.title || 'تحصين', Object.assign(opts, { body: d.body || '', tag: 'tahseen-' + d.kind + (d.p || ''), data: { url: d.url || './' } }));
+    }
     if (d.kind === 'zah') {
       // الزهراوان: name the next part that is still unread today (the app keeps today's progress in the state cache)
       const done = st.zah && st.zah.day === dayKey() ? st.zah.done || [] : [];

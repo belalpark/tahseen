@@ -27,7 +27,8 @@ jobs:
       - name: Collect site files
         run: |
           mkdir _site
-          cp -r index.html styles.css app.js sw.js manifest.webmanifest .nojekyll data fonts icons _site/
+          cp -r index.html styles.css app.js sw.js manifest.webmanifest .nojekyll data fonts icons vendor _site/
+          if [ -d audio ]; then cp -r audio _site/; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

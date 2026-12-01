@@ -9,7 +9,7 @@ preview_urls = false
 # Every hour: the worker decides per device, by the device's own time zone, whether a reminder is due
 # (الرقية at 05/11/17/23, الزهراوان at 08/10/12/14/16/18/20).
 [triggers]
-crons = ["0 * * * *"]
+crons = ["* * * * *"]
 
 [[durable_objects.bindings]]
 name = "STORE"

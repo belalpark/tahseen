@@ -18,7 +18,7 @@ async def call(s, path, body=None):
 async def sub(s, d, **kw): return await call(s,'/subscribe',{'subscription':d,'device':'t','tz':TZ,**kw})
 async def unsub(s, d): return await call(s,'/unsubscribe',{'subscription':d})
 async def round_(s, wait=True):
-    async with s.get(API+'/__scheduled?cron=0+*+*+*+*') as r: await r.text()
+    async with s.get(API+'/__round') as r: await r.text()
     if wait:
         for _ in range(200):
             await asyncio.sleep(0.25); st=(await call(s,'/'))[1]
